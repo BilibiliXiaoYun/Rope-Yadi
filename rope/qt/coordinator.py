@@ -48,7 +48,7 @@ class Coordinator(QObject):
             self.vm.set_frame_callback(self._on_vm_frame)
 
         self._process_timer = QTimer(self)
-        self._process_timer.setInterval(0)
+        self._process_timer.setInterval(50)  # telemetry only, never busy-poll the UI
         self._process_timer.timeout.connect(self._tick)
         self._process_timer.start()
 
@@ -97,6 +97,9 @@ class Coordinator(QObject):
         self._handle_scrub(frame, with_markers=False)
 
     def _handle_scrub(self, frame: int, *, with_markers: bool) -> None:
+        control = getattr(self.vm, "control", None)
+        if isinstance(control, dict) and control.get("PreviewModeTextSel") == "Capture":
+            return
         if self.vm is None:
             return
         # Stop playback up front so the pacer thread isn't running the
@@ -196,6 +199,17 @@ class Coordinator(QObject):
         last emit. Called from _tick — cheap bool read on the common
         path (no model load), one cudaMemGetInfo + emit when dirty."""
         models = self.models
+        query = getattr(self, "_memory_query", None)
+        if query is not None:
+            if not query.done():
+                return
+            self._memory_query = None
+            try:
+                used, total = query.result()
+            except Exception:
+                return
+            bus.vram_updated.emit(float(used), float(total))
+            return
         if models is None or not getattr(models, 'vram_dirty', False):
             return
         # Clear before query: if a worker thread sets the flag again
@@ -204,6 +218,11 @@ class Coordinator(QObject):
         # re-set will trigger another emit on the next tick.
         models.vram_dirty = False
         try:
+            # cudaMemGetInfo can itself block behind active inference.
+            pool = getattr(self.vm, "_executor", None)
+            if pool is not None:
+                self._memory_query = pool.submit(models.get_gpu_memory)
+                return
             used, total = models.get_gpu_memory()
         except Exception:
             return

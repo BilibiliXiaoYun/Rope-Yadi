@@ -14,7 +14,7 @@ class VRAMIndicator(QProgressBar):
         super().__init__(parent)
         self.setRange(0, 100)
         self.setValue(0)
-        self.setFormat("VRAM: --")
+        self.setFormat("显存  --")
         self.setAlignment(Qt.AlignCenter)
         self.setProperty("overLimit", "false")
 
@@ -24,7 +24,7 @@ class VRAMIndicator(QProgressBar):
         else:
             pct = max(0.0, min(100.0, (float(used_gb) / float(total_gb)) * 100.0))
         self.setValue(int(round(pct)))
-        self.setFormat(f"VRAM {used_gb:.1f}/{total_gb:.1f} GB ({pct:.0f}%)")
+        self.setFormat(f"显存 {used_gb:.1f}/{total_gb:.1f} GB ({pct:.0f}%)")
         over = pct >= 90.0
         self.setProperty("overLimit", "true" if over else "false")
         self.style().unpolish(self); self.style().polish(self)

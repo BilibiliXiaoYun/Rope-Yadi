@@ -39,8 +39,14 @@ from PySide6.QtWidgets import (
 )
 
 from rope.EmbeddingMerge import combine
+from rope.qt.zh_cn import zh_mode
 
 MERGE_MODES = ["Mean", "Median", "Sph", "Geo", "Qual"]
+
+
+class _MergeMode(QComboBox):
+    def setCurrentText(self, text):
+        super().setCurrentText(zh_mode(text))
 
 
 @dataclass(frozen=True)
@@ -61,7 +67,7 @@ class MergeRequest:
 class EmbeddingMergeDialog(QDialog):
     def __init__(self, faces: Sequence[FaceEntry], parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Merge Source-Face Embeddings")
+        self.setWindowTitle("融合素材脸特征")
         self.resize(480, 520)
         self.setModal(True)
 
@@ -72,7 +78,7 @@ class EmbeddingMergeDialog(QDialog):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        layout.addWidget(QLabel("Select faces to combine:"))
+        layout.addWidget(QLabel("选择要融合的素材脸"))
         self._list = QListWidget()
         self._list.setSpacing(2)
         self._checkboxes: list[QCheckBox] = []
@@ -81,7 +87,7 @@ class EmbeddingMergeDialog(QDialog):
             row = QWidget()
             row_lay = QHBoxLayout(row)
             row_lay.setContentsMargins(4, 2, 4, 2)
-            cb = QCheckBox(face.name or "(unnamed)")
+            cb = QCheckBox(face.name or "未命名")
             cb.setChecked(False)
             self._checkboxes.append(cb)
             row_lay.addWidget(cb, stretch=1)
@@ -101,15 +107,15 @@ class EmbeddingMergeDialog(QDialog):
         # Mode + name row
         opts = QHBoxLayout()
         opts.setSpacing(8)
-        opts.addWidget(QLabel("Mode:"))
-        self._mode = QComboBox()
+        opts.addWidget(QLabel("融合方式"))
+        self._mode = _MergeMode()
         for m in MERGE_MODES:
-            self._mode.addItem(m)
+            self._mode.addItem(zh_mode(m), m)
         opts.addWidget(self._mode)
         opts.addSpacing(12)
-        opts.addWidget(QLabel("Name:"))
+        opts.addWidget(QLabel("名称"))
         self._name = QLineEdit()
-        self._name.setPlaceholderText("merged_face_01")
+        self._name.setPlaceholderText("融合人脸_01")
         opts.addWidget(self._name, stretch=1)
         layout.addLayout(opts)
 
@@ -127,13 +133,13 @@ class EmbeddingMergeDialog(QDialog):
     def _on_accept(self):
         selected = [i for i, cb in enumerate(self._checkboxes) if cb.isChecked()]
         if not selected:
-            self._status.setText("Pick at least one face.")
+            self._status.setText("至少选择一张人脸。")
             return
         name = self._name.text().strip()
         if not name:
-            self._status.setText("Give the merged embedding a name.")
+            self._status.setText("请填写人脸特征名称。")
             return
-        mode = self._mode.currentText()
+        mode = self._mode.currentData()
 
         # If embeddings were supplied, compute the merge now. If any are
         # None we skip computation (caller resolves later via indices).
@@ -143,7 +149,7 @@ class EmbeddingMergeDialog(QDialog):
             try:
                 merged = combine([np.asarray(e, dtype=np.float32) for e in embs], mode)
             except Exception as exc:
-                self._status.setText(f"merge failed: {exc}")
+                self._status.setText(f"融合失败，{exc}")
                 return
 
         self._result = MergeRequest(

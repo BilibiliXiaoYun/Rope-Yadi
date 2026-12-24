@@ -158,14 +158,9 @@ class CenterPane(QFrame):
         # Audio). Model preload is manual — clicking builds the pipeline
         # sessions for the current selections + thread count; the host
         # (main_window) flips this button's text/color as they load.
-        preload_btn = QPushButton("Preload Models")
+        preload_btn = QPushButton("预加载模型")
         preload_btn.setCursor(Qt.PointingHandCursor)
-        preload_btn.setToolTip(
-            "Build the swap-pipeline sessions (detector, recognizer, "
-            "inswapper) for your current selections and thread count.\n"
-            "Runs in the background — the window stays responsive while "
-            "engines build. Turns green once the models are loaded."
-        )
+        preload_btn.setToolTip("按当前设置在后台加载检测、识别、换脸模型。按钮变绿后即可使用。")
         preload_btn.clicked.connect(lambda *_: self.preload_pressed.emit())
         self.buttons["PreloadModelsButton"] = preload_btn
         lay.addWidget(preload_btn)
@@ -217,32 +212,33 @@ class CenterPane(QFrame):
         """Reflect model-preload progress on the Preload Models button.
 
         state:
-            'idle'    — not preloaded: "Preload Models", default style, enabled.
-            'loading' — build in progress: "Preloading…", disabled.
-            'loaded'  — all selected sessions live: "Models Loaded", green.
+            'idle'    — not preloaded: "预加载模型", default style, enabled.
+            'loading' — build in progress: "正在加载…", disabled.
+            'loaded'  — all selected sessions live: "模型已加载", green.
         Only `color` is set inline so the button keeps its base look
         (background / border / padding) from the global stylesheet.
         """
         btn = self.buttons.get("PreloadModelsButton")
+        self.loading_models = state == "loading"
         if btn is None:
             return
         if state == "loading":
-            btn.setText("Preloading…")
+            btn.setText("正在加载…")
             btn.setEnabled(False)
             btn.setStyleSheet("")
         elif state == "loaded":
-            btn.setText("Models Loaded")
+            btn.setText("模型已加载")
             btn.setEnabled(True)
             btn.setStyleSheet("color: #5FD35F; font-weight: bold;")
         else:  # 'idle'
-            btn.setText("Preload Models")
+            btn.setText("预加载模型")
             btn.setEnabled(True)
             btn.setStyleSheet("")
 
     # ---- Faces row (Find / Clear / Swap) -----------------------------------------
 
     def _build_found_faces_pane(self) -> QFrame:
-        # One tier-3 QFrame holding the "Found Faces" header (title +
+        # One tier-3 QFrame holding the "目标人脸" header (title +
         # Find / Clear buttons) and the FaceGallery directly below it
         # — same single-surface layout used by EmbeddingsPane, so
         # there's no visible seam between the title row and the
@@ -257,17 +253,19 @@ class CenterPane(QFrame):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        title = QLabel("Found Faces")
+        title = QLabel("目标人脸")
         title.setStyleSheet("font-weight: bold;")
         header.addWidget(title)
         header.addStretch()
 
-        find_btn = QPushButton("Find Faces")
+        find_btn = QPushButton("查找人脸")
+        find_btn.setToolTip("从当前原画检测人脸。依次选中目标脸和素材脸，最后点「换脸」。")
         find_btn.clicked.connect(lambda *_: self.find_faces_pressed.emit())
         self.buttons["FindFacesButton"] = find_btn
         header.addWidget(find_btn)
 
-        clear_btn = QPushButton("Clear Faces")
+        clear_btn = QPushButton("清空目标")
+        clear_btn.setToolTip("清空所有配对和已找到的人脸，保留本地文件。")
         clear_btn.clicked.connect(lambda *_: self.clear_faces_pressed.emit())
         self.buttons["ClearFacesButton"] = clear_btn
         header.addWidget(clear_btn)

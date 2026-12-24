@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from rope.qt.zh_cn import zh_mode
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -39,6 +40,8 @@ class TextSelection(QWidget):
         """
         super().__init__(parent)
         self._param = param
+        self.setToolTip(param.info_text)
+        self.setAccessibleName(param.label)
         self._info: Optional[QLabel] = None
         left = justify == "left"
 
@@ -57,7 +60,7 @@ class TextSelection(QWidget):
         self._buttons: dict[str, QPushButton] = {}
         modes = param.modes
         for mode in modes:
-            btn = QPushButton(mode)
+            btn = QPushButton(zh_mode(mode))
             btn.setCheckable(True)
             btn.setProperty("state", "off")
             btn.toggled.connect(lambda checked, m=mode: self._on_toggled(m, checked))

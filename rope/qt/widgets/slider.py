@@ -42,6 +42,8 @@ class ParameterSlider(QWidget):
     ):
         super().__init__(parent)
         self._param = param
+        self.setToolTip(param.info_text)
+        self.setAccessibleName(param.label)
         self._info: Optional[QLabel] = None
         self._integral = _is_integral(param)
 

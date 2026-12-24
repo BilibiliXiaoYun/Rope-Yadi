@@ -50,6 +50,8 @@ class IconButton(QPushButton):
     ):
         super().__init__(parent)
         self._param = param
+        self.setToolTip(param.info_text)
+        self.setAccessibleName(param.label)
         self._argument = argument
         self._callback = callback
         self._info: Optional[QLabel] = None

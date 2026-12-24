@@ -413,6 +413,29 @@ class VideoManager():
         except Exception as e:
             print(f'[VideoManager._publish_frame] callback raised: {e}')
 
+    def shutdown(self):
+        """Quiesce frame producers before the Qt signal receiver disappears."""
+        if self._scrub_stop.is_set():
+            return
+        self._frame_callback = None
+        self.play = False
+        self._pacer_stop.set()
+        self._scrub_stop.set()
+        with self._scrub_cond:
+            self._scrub_queue.clear()
+            self._scrub_cond.notify_all()
+        threads = [t for t in (self._scrub_thread, self._pacer_thread) if t and t.is_alive()]
+        for thread in threads:
+            thread.join(timeout=.6)
+        if self._executor:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        if self.player is not None and not any(t.is_alive() for t in threads):
+            try:
+                self.player.close()
+            except Exception as e:
+                print("[shutdown] player:", e)
+            self.player = None
+
     def _start_pacer(self):
         if self._pacer_thread is not None and self._pacer_thread.is_alive():
             return
@@ -1207,7 +1230,8 @@ class VideoManager():
                                     "-ss", str(self.start_time), "-to", str(stop_time), "-i",  orig_file,
                                     "-c",  "copy", # may be c:v
                                     "-map", "0:v:0", "-map", "1:a:0?",
-                                    "-shortest",
+                                    # Audio is bounded by -ss/-to. Preserve every encoded video
+                                    # frame when the source audio ends slightly before the video.
                                     final_file]
                             subprocess.run(args)
                             try:
@@ -1278,6 +1302,12 @@ class VideoManager():
             # consumer's stream waits for the data it needs.
             torch.cuda.default_stream().wait_stream(worker_stream)
             return result
+
+    def _warn_face_once(self, where, error):
+        now = time.monotonic()
+        if now - getattr(self, "_face_err_time", 0) > 3:
+            print(f"[capture] skipped one face ({where}): {error}")
+            self._face_err_time = now
 
     def _swap_video_inner(self, target_image, frame_number, use_markers):
         # Grab a local copy of the parameters to prevent threading issues
@@ -1376,9 +1406,18 @@ class VideoManager():
                     pass
         # Get embeddings for all faces found in the fram
         ret = []
+        live = control.get("PreviewModeTextSel") == "Capture"
+        slots = tuple(self.found_faces or ())
         for face_kps in kpss:
-            face_emb, _ = self.models.run_recognize(img, face_kps)
-            ret.append([face_kps, face_emb])
+            try:
+                if live and (np.shape(face_kps) != (5, 2) or not np.isfinite(face_kps).all()):
+                    continue
+                face_emb, _ = self.models.run_recognize(img, face_kps)
+                ret.append([face_kps, face_emb])
+            except Exception as exc:
+                if not live or isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA" in str(exc):
+                    raise
+                self._warn_face_once("recognize", exc)
         
         if ret:
             # For each detected face in the frame, find the best-matching
@@ -1392,7 +1431,7 @@ class VideoManager():
             for fface in ret:
                 best_sim = -float('inf')
                 best_slot = None
-                for found_face in self.found_faces:
+                for found_face in slots:
                     if not found_face.get("SourceFaceAssignments"):
                         continue  # target-only slot, no source assigned yet
                     emb = found_face.get("Embedding")
@@ -1409,8 +1448,18 @@ class VideoManager():
                         best_slot = found_face
                 if best_slot is not None:
                     s_e = best_slot["AssignedEmbedding"]
-                    with nvtx_range("swap_core"):
-                        img = self.swap_core(img, fface[0], s_e, parameters, control, slot=best_slot)
+                    if s_e is None:
+                        continue
+                    try:
+                        with nvtx_range("swap_core"):
+                            img = self.swap_core(img, fface[0], s_e, parameters, control, slot=best_slot)
+                        # Mask view replaces the entire image with a diagnostic crop.
+                        if control.get("MaskViewButton"):
+                            break
+                    except Exception as exc:
+                        if not live or isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA" in str(exc):
+                            raise
+                        self._warn_face_once("swap", exc)
 
             img = img.permute(1,2,0)
             if not control['MaskViewButton'] and applied_angle != 0.0:
@@ -1484,8 +1533,9 @@ class VideoManager():
         pdist = np.square(kps - kps[:, None])
         pdist2 = (pdist[:,:,0] + pdist[:,:,1])
 
-        lmk1 = int(pdist2.argmax()/4)
-        lmk2 = pdist2.argmax() % 4
+        if not np.isfinite(pdist2).all() or pdist2.max() < 1e-6:
+            return img
+        lmk1, lmk2 = np.unravel_index(pdist2.argmax(), pdist2.shape)
 
         scale = np.linalg.norm(kps[lmk1] - kps[lmk2])/np.linalg.norm(self.arcface_dst[lmk1] - self.arcface_dst[lmk2])
         pipeline_size = int(scale*128)

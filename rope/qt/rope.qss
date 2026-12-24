@@ -6,7 +6,7 @@
 
 QWidget {
     color: #D0D0D0;
-    font: 9pt "Segoe UI";
+    font: 9pt "Microsoft YaHei UI";
     background-color: #17181A;
 }
 
@@ -26,7 +26,7 @@ QPushButton {
     color: #FFFFFF;
     border: 0;
     padding: 4px 10px;
-    font: 10pt "Segoe UI";
+    font: 10pt "Microsoft YaHei UI";
 }
 QPushButton:hover  { color: #B1B1B2; }
 QPushButton:disabled { color: #828282; }
@@ -99,4 +99,24 @@ QToolTip {
     color: #FFFFFF;
     border: 1px solid #090909;
     padding: 4px;
+}
+
+QTabBar::tab {
+    background-color: #212126;
+    color: #bcbec7;
+    padding: 6px 18px;
+    border-bottom: 2px solid transparent;
+}
+QTabBar::tab:selected {
+    background-color: #303036;
+    color: #f1c374;
+    border-bottom: 2px solid #e5b854;
+}
+QTabBar::tab:hover { background-color: #39393e; }
+QToolTip {
+    background-color: #303036;
+    color: #eeeeef;
+    padding: 6px;
+    border: 1px solid #53545a;
+    font: 9pt "Microsoft YaHei UI";
 }

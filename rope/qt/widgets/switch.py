@@ -162,6 +162,8 @@ class Switch(QWidget):
     def __init__(self, param: SwitchParam, parent: QWidget | None = None):
         super().__init__(parent)
         self._param = param
+        self.setToolTip(param.info_text)
+        self.setAccessibleName(param.label)
         self._info: Optional[QLabel] = None
 
         layout = QHBoxLayout(self)

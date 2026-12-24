@@ -45,7 +45,7 @@ from rope.qt.parameters_migration import load as load_params, save as save_param
 from rope.qt.settings import Settings, shorten_path
 from rope.qt.widgets.button import IconButton
 from rope.qt.widgets.capture_viewfinder import CaptureViewfinder
-from rope.qt.window_capture import WindowCapture
+from rope.qt.live_ui import LivePanel
 from rope.qt.widgets.embedding_merge_dialog import (
     EmbeddingMergeDialog,
     FaceEntry,
@@ -99,7 +99,7 @@ def _cosine_similarity_pct(v1: np.ndarray, v2: np.ndarray) -> float:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Rope")
+        self.setWindowTitle("Rope Bronze · 中文版")
         self.setWindowIcon(_bronze_circle_icon())
 
         self.settings = Settings.load()
@@ -163,6 +163,7 @@ class MainWindow(QMainWindow):
 
         self._build_middle(root)
         self._build_bottom_bar(root)
+        self.live = LivePanel(self)
 
         # Pull refs to the Settings-tab "Actions" group buttons into
         # self._buttons so the existing enable/disable code (which
@@ -219,6 +220,9 @@ class MainWindow(QMainWindow):
     # ----- Model preload ----------------------------------------------------------
 
     def _on_preload_models(self) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            self.live.tell("请先切回视频模式再操作模型")
+            return
         """Preload the swap-pipeline sessions on demand, sized to the
         user's current ThreadsSlider and session mode. Non-blocking —
         VideoManager.preload_models builds on background / worker threads
@@ -228,7 +232,7 @@ class MainWindow(QMainWindow):
         coord = getattr(self, "_coordinator", None)
         vm = getattr(coord, "vm", None) if coord is not None else None
         if vm is None or not hasattr(vm, "preload_models"):
-            self._tooltip_label.setText("Preload Models: VideoManager unavailable")
+            self._tooltip_label.setText("视频处理器未就绪")
             return
         vals = self._params_pane.values
         swapper_type = str(vals.get("SwapperTypeTextSel", "128"))
@@ -239,15 +243,15 @@ class MainWindow(QMainWindow):
         # would early-return silently and leave the button stuck.
         models = self._get_models()
         if models is None:
-            self._tooltip_label.setText("Preload Models: Models unavailable")
+            self._tooltip_label.setText("模型管理器未就绪")
             return
         if hasattr(models, "swap_pipeline_files_present"):
             try:
                 if not models.swap_pipeline_files_present(swapper_type, detect_mode):
                     self._tooltip_label.setText(
-                        "Preload Models: model files for the current detector / "
-                        "swapper selection not found — check the models folder "
-                        "in Settings."
+                        "找不到当前检测或换脸模型，"
+                        "请在「设置」中检查模型文件夹。"
+                        ""
                     )
                     return
             except Exception:
@@ -268,15 +272,15 @@ class MainWindow(QMainWindow):
         try:
             vm.preload_models()
         except Exception as exc:
-            self._tooltip_label.setText(f"Preload Models failed to start: {exc}")
+            self._tooltip_label.setText(f"无法预加载模型，{exc}")
             return
         # Flip the button into its in-progress state; bus.models_preloaded
         # will settle it to loaded/idle when the background build finishes.
         self._center_pane.set_preload_button_state("loading")
         self._tooltip_label.setText(
-            f"Preload Models: building pipeline sessions for {n} thread(s)… "
-            "first build on a cold cache can take ~30-60s per session; the "
-            "window stays responsive meanwhile."
+            f"正在为 {n} 个工作线程加载模型…"
+            "首次构建缓存可能需要几分钟。"
+            ""
         )
 
     @Slot()
@@ -297,12 +301,12 @@ class MainWindow(QMainWindow):
                 loaded = False
         if loaded:
             self._center_pane.set_preload_button_state("loaded")
-            self._tooltip_label.setText("Preload Models: sessions loaded.")
+            self._tooltip_label.setText("模型已就绪")
         else:
             self._center_pane.set_preload_button_state("idle")
             self._tooltip_label.setText(
-                "Preload Models: build finished but some sessions did not "
-                "load — see console for details."
+                "部分模型未能加载，"
+                "请查看启动日志。"
             )
 
     # ----- Middle splitters -------------------------------------------------------
@@ -430,7 +434,7 @@ class MainWindow(QMainWindow):
     def _wire_center_signals(self) -> None:
         cp = self._center_pane
         cp.frame_requested.connect(bus.get_requested_video_frame)
-        bus.frame_ready.connect(cp.preview.set_frame)
+        bus.frame_ready.connect(self._video_frame)
         # Drive the timeline playhead + entry field from VM-delivered
         # frame numbers. timeline.set() is the position-only API: it
         # updates the visual without re-emitting frame_requested, so no
@@ -471,6 +475,9 @@ class MainWindow(QMainWindow):
         bus.models_preloaded.connect(self._on_models_preloaded)
 
     def _on_play_pressed(self) -> None:
+        if self.live.active:
+            self.live.pause_or_resume()
+            return
         # The preview canvas is wired to this handler too, so clicking the
         # output window during a recording routes here and stops it.
         if self._is_recording:
@@ -498,6 +505,9 @@ class MainWindow(QMainWindow):
         self._center_pane.set_record_state(self._is_recording or self._record_armed)
 
     def _on_record_pressed(self) -> None:
+        if self.live.active:
+            self.live.tell("屏幕捕获仅支持预览，请切回视频模式录制")
+            return
         if self._is_recording:
             # Actively recording → stop and finalize (same as Play here).
             bus.play_video.emit("stop_from_gui")
@@ -513,7 +523,7 @@ class MainWindow(QMainWindow):
             # in VideoManager's os.path.join at record time.
             if not self.settings.saved_videos:
                 self._tooltip_label.setText(
-                    "Record: pick an output folder first (Settings → Output Folder)."
+                    "请先在设置中选择输出文件夹"
                 )
                 return
             if self._is_playing:
@@ -595,18 +605,13 @@ class MainWindow(QMainWindow):
             self._center_pane.timeline.set(nxt[0])
             bus.get_requested_video_frame.emit(nxt[0])
 
+    @Slot(object, bool)
+    def _video_frame(self, frame, requested):
+        if not self.live.active:
+            self._center_pane.preview.set_frame(frame, requested)
+
     def _on_preview_mode_changed(self, mode: str) -> None:
-        self._tooltip_label.setText(f"Mode: {mode}")
-        # Mirror into the control dict so VideoManager sees mode changes.
-        self._control["PreviewModeTextSel"] = mode
-        bus.control_changed.emit(dict(self._control))
-        if mode == "Capture":
-            self.open_capture_viewfinder()
-        else:
-            # Leaving Capture: hide the viewfinder and pause the worker
-            # (threads stay alive so re-entering Capture doesn't reload
-            # models). See _exit_capture_mode for the flash-prevention.
-            self._exit_capture_mode()
+        self.live.switch(mode)
 
     def _toggle_control(self, name: str) -> None:
         """Flip a boolean control entry and re-emit the snapshot. Used by
@@ -624,8 +629,10 @@ class MainWindow(QMainWindow):
         # vm.control['SwapFacesButton'] is the canonical VM-side key.
         # _toggle_control itself triggers a frame refresh.
         self._toggle_control("SwapFacesButton")
+        if self.live.active and self.live.worker:
+            self.live.worker.invalidate()
         state = "on" if self._control.get("SwapFacesButton") else "off"
-        self._tooltip_label.setText(f"SwapFaces {state}")
+        self._tooltip_label.setText("换脸已开启" if state=="on" else "换脸已关闭")
 
     # ----- Face pipeline ----------------------------------------------------------
 
@@ -658,7 +665,7 @@ class MainWindow(QMainWindow):
         try:
             kpss = models.run_detect(img_chw, detect_mode, max_num=max_num, score=detect_score, input_size=detect_input_size)
         except Exception as exc:
-            self._tooltip_label.setText(f"Find Faces: detect failed ({exc})")
+            self._tooltip_label.setText(f"人脸检测失败，{exc}")
             return []
 
         out = []
@@ -677,6 +684,9 @@ class MainWindow(QMainWindow):
         return out
 
     def _on_find_faces(self) -> None:
+        if self.live.active:
+            self.live.find()
+            return
         # Run detect+recognize on the currently displayed preview frame
         # and append any *new* faces — existing entries are preserved
         # (along with their SourceFaceAssignments). A detection is
@@ -685,15 +695,18 @@ class MainWindow(QMainWindow):
         # swap pipeline uses for per-frame face matching.
         rgb = self._center_pane.preview.last_frame_rgb()
         if rgb is None:
-            self._tooltip_label.setText("Find Faces: no frame in preview yet — scrub to a frame first")
+            self._tooltip_label.setText("请先载入画面或拖动进度条选择一帧")
             return
         if self._get_models() is None:
-            self._tooltip_label.setText("Find Faces: Models unavailable")
+            self._tooltip_label.setText("人脸检测模型未就绪")
             return
 
         detections = self._detect_and_recognize(rgb)
+        self._accept_detections(detections)
+
+    def _accept_detections(self, detections):
         if not detections:
-            self._tooltip_label.setText("Find Faces: no faces detected")
+            self._tooltip_label.setText("当前画面没有检测到人脸")
             return
 
         threshold = float(self._params_pane.values.get("ThresholdSlider", 55))
@@ -722,8 +735,8 @@ class MainWindow(QMainWindow):
         added = len(self._found_faces) - existing_count
         if added == 0:
             self._tooltip_label.setText(
-                f"Find Faces: {len(detections)} detected, all already in Found Faces. "
-                f"Total: {existing_count}."
+                f"检测到 {len(detections)} 张人脸，均已在列表内。"
+                f"当前共 {existing_count} 张。"
             )
             return
 
@@ -747,16 +760,22 @@ class MainWindow(QMainWindow):
         self._refresh_current_frame()
         if added == len(detections):
             self._tooltip_label.setText(
-                f"Find Faces: {added} new added. Total: {len(self._found_faces)}."
+                f"新增 {added} 张，共 {len(self._found_faces)} 张。点选目标脸后再选左下方素材脸。"
             )
         else:
             skipped = len(detections) - added
             self._tooltip_label.setText(
-                f"Find Faces: {added} new added ({skipped} already present). "
-                f"Total: {len(self._found_faces)}."
+                f"新增 {added} 张，跳过 {skipped} 张重复人脸。"
+                f"共 {len(self._found_faces)} 张。"
             )
 
     def _on_clear_faces(self) -> None:
+        self._faces_panel.set_selected_paths([])
+        self._selected_source_paths = []
+        if getattr(getattr(self,"live",None),"active",False) and self.live.worker:
+            self.live.worker.cancel_jobs()
+            self.live.worker.invalidate()
+            self.live.tell("已清空目标，请重新查找人脸")
         self._found_faces = []
         self._refresh_found_faces_gallery()
         self._center_pane.found_faces_gallery.set_selected(-1)
@@ -772,7 +791,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self._refresh_current_frame()
-        self._tooltip_label.setText("Clear Faces: gallery cleared")
+        self._tooltip_label.setText("已清空目标脸")
 
     def _refresh_found_faces_gallery(self) -> None:
         gallery = self._center_pane.found_faces_gallery
@@ -787,6 +806,9 @@ class MainWindow(QMainWindow):
         Doesn't apply anything by itself."""
         if not (0 <= index < len(self._found_faces)):
             return
+        if index != self._center_pane.found_faces_gallery.selected_index():
+            self._faces_panel.set_selected_paths([])
+            self._selected_source_paths = []
         self._center_pane.found_faces_gallery.set_selected(index)
         slot = self._found_faces[index]
         assigned = slot.get("SourceFaceAssignments") or []
@@ -798,12 +820,12 @@ class MainWindow(QMainWindow):
         if assigned:
             tag = assigned[0] if isinstance(assigned, list) and assigned else ""
             self._tooltip_label.setText(
-                f"Found Face #{index} selected (currently: {tag}). "
-                "Pick source faces or an embedding to change it."
+                f"已选目标 {index+1}，当前素材为 {os.path.basename(str(tag))}。"
+                "点击素材脸或特征即可更换。"
             )
         else:
             self._tooltip_label.setText(
-                f"Found Face #{index} selected. Pick source faces or an embedding to assign."
+                f"已选目标 {index+1}，请点击素材脸或人脸特征。"
             )
 
     def _apply_assigned_highlight(self, assignments) -> None:
@@ -822,30 +844,32 @@ class MainWindow(QMainWindow):
         self._center_pane.embeddings_pane.set_assigned_names(emb_names)
 
     def _apply_to_selected_slot(
-        self, embedding: np.ndarray, assignment_tag: list, *, label: str
+        self, embedding: np.ndarray, assignment_tag: list, *, label: str, index=None
     ) -> None:
         """Write `embedding` into the currently-selected Found Face slot
         and refresh. No-op (with a toast) if nothing is selected."""
         gallery = self._center_pane.found_faces_gallery
-        index = gallery.selected_index()
+        if index is None:
+            index = gallery.selected_index()
         if not (0 <= index < len(self._found_faces)):
             self._tooltip_label.setText(
-                "Select a Found Face first, then pick source(s) or an embedding."
+                "请先选择目标脸，再点击素材脸或人脸特征。"
             )
             return
         slot = self._found_faces[index]
-        slot["SourceFaceAssignments"] = list(assignment_tag)
         slot["AssignedEmbedding"] = np.asarray(embedding, dtype=np.float32)
         slot["HFCorrectionGap"] = None
         slot["HFCorrectionGapSamples"] = 0
         slot["HFRefinePending"] = False
+        slot["SourceFaceAssignments"] = list(assignment_tag)
         gallery.set_assigned(index, True)
         # The selected slot just changed sources — re-tint the panels
         # so the gold highlight reflects the new assignment.
-        self._apply_assigned_highlight(slot["SourceFaceAssignments"])
+        if gallery.selected_index() == index:
+            self._apply_assigned_highlight(slot["SourceFaceAssignments"])
         bus.target_faces.emit(self._found_faces)
         self._refresh_current_frame()
-        self._tooltip_label.setText(f"{label} -> Found Face #{index}")
+        self._tooltip_label.setText(f"目标 {index+1} 已使用 {label}")
 
     # ----- Embeddings pane callbacks ---------------------------------------------
 
@@ -862,7 +886,7 @@ class MainWindow(QMainWindow):
         if len(vecs) == 1:
             merged = vecs[0]
             active_label = names[0]
-            log_label = f"Embedding '{names[0]}'"
+            log_label = f"人脸特征「{names[0]}」"
         else:
             mode = str(self._params_pane.values.get("MergeTextSel", "Mean"))
             try:
@@ -900,7 +924,7 @@ class MainWindow(QMainWindow):
                     for p in self._selected_source_paths
                     if p in self._source_face_embeddings]
             if not embs:
-                self._tooltip_label.setText("Save Embedding: no usable source embeddings to combine")
+                self._tooltip_label.setText("没有可合并的特征")
                 return
             mode = str(self._params_pane.values.get("MergeTextSel", "Mean"))
             try:
@@ -911,80 +935,38 @@ class MainWindow(QMainWindow):
             default_name = "merged"
         else:
             self._tooltip_label.setText(
-                "Save Embedding: select source faces (or an existing embedding) first"
+                "请先选择素材脸或已有特征"
             )
             return
 
         if not self.settings.merged_embeddings_file:
             self._tooltip_label.setText(
-                "Save Embedding: pick an embeddings file (Settings tab > Embeddings File) first"
+                "请先在设置中指定人脸特征文件"
             )
             return
 
         from PySide6.QtWidgets import QInputDialog
         name, ok = QInputDialog.getText(
-            self, "Save Embedding", "Name:", text=default_name,
+            self, "保存人脸特征", "名称", text=default_name,
         )
         if not ok or not name:
             return
         self._center_pane.embeddings_pane.add_entry(name, embedding)
-        self._tooltip_label.setText(f"Saved embedding '{name}'")
+        self._tooltip_label.setText(f"已保存特征「{name}」")
 
     # ----- Secondary-window launchers ---------------------------------------------
 
-    def open_capture_viewfinder(self) -> "CaptureViewfinder":
-        if getattr(self, "_capture_vf", None) is None:
-            self._capture_vf = CaptureViewfinder(border_px=4, always_on_top=True)
-            self._capture_vf.closed.connect(self._on_capture_viewfinder_closed)
-            # Start the WindowCapture worker — capture thread grabs the
-            # transparent inner area via dxcam/mss, swap thread runs
-            # vm.swap_video and pushes frames through vm._publish_frame
-            # so the preview sees them via bus.frame_ready.
-            coord = getattr(self, "_coordinator", None)
-            vm = getattr(coord, "vm", None) if coord is not None else None
-            if vm is not None:
-                worker = WindowCapture(
-                    self._capture_vf, vm, lambda: dict(self._params_pane.values)
-                )
-                worker.start()
-                self._capture_worker = worker
-            else:
-                self._tooltip_label.setText(
-                    "Capture: VideoManager unavailable — viewfinder shown without swap"
-                )
-        else:
-            # Re-entering Capture: resume the existing worker instead of
-            # rebuilding its threads, so per-thread model sessions stay
-            # warm (no reload).
-            worker = getattr(self, "_capture_worker", None)
-            if worker is not None:
-                worker.resume()
-        self._capture_vf.show()
-        self._capture_vf.raise_()
+    def open_capture_viewfinder(self):
+        self._center_pane.preview_mode.set("Capture", request_frame=False)
+        self.live.switch("Capture")
         return self._capture_vf
 
-    def _exit_capture_mode(self) -> None:
-        """Leave Capture mode: pause the worker (keep threads/sessions
-        alive), hide the viewfinder box, and repaint the current video
-        frame so the last captured frame doesn't linger or flash in the
-        preview after the switch."""
-        worker = getattr(self, "_capture_worker", None)
-        if worker is not None:
-            worker.pause()
-        vf = getattr(self, "_capture_vf", None)
-        if vf is not None:
-            vf.hide()
-        # Replace the stale capture frame with the real video frame.
-        self._refresh_current_frame()
+    def _exit_capture_mode(self):
+        self._center_pane.preview_mode.set("Video", request_frame=False)
+        self.live.switch("Video")
 
-    def _on_capture_viewfinder_closed(self) -> None:
-        # Explicit close (X): fully tear the worker down. This is the only
-        # path that stops the threads; mode switches only pause/resume.
-        worker = getattr(self, "_capture_worker", None)
-        if worker is not None:
-            worker.stop()
-            self._capture_worker = None
-        self._capture_vf = None
+    def _on_capture_viewfinder_closed(self):
+        self.live.closed()
 
     def open_embedding_merge(self, faces: list | None = None) -> "EmbeddingMergeDialog":
         # If no faces are supplied (Phase E is pre-Models wiring), seed
@@ -1013,25 +995,27 @@ class MainWindow(QMainWindow):
 
     def _on_pick_videos_folder(self) -> None:
         start = self.settings.source_videos or ""
-        path = QFileDialog.getExistingDirectory(self, "Select Target Videos Folder", start)
+        path = QFileDialog.getExistingDirectory(self, "选择视频或图片文件夹", start)
         if not path:
             return
         self.settings.source_videos = path
         self.settings.save()
         self._videos_panel.set_folder(path)
-        self._tooltip_label.setText(f"Loaded {self._videos_panel.list.count()} media files")
+        self._tooltip_label.setText(f"已载入 {self._videos_panel.list.count()} 个媒体文件")
 
     def _on_pick_faces_folder(self) -> None:
         start = self.settings.source_faces or ""
-        path = QFileDialog.getExistingDirectory(self, "Select Source Faces Folder", start)
+        path = QFileDialog.getExistingDirectory(self, "选择素材脸文件夹", start)
         if not path:
             return
         self.settings.source_faces = path
         self.settings.save()
         self._faces_panel.set_folder(path)
-        self._tooltip_label.setText(f"Loaded {self._faces_panel.list.count()} face images")
+        self._tooltip_label.setText(f"已载入 {self._faces_panel.list.count()} 张素材脸")
 
     def _on_target_media_clicked(self, path: str) -> None:
+        if self.live.active:
+            self._exit_capture_mode()
         suffix = path.lower().rsplit(".", 1)[-1] if "." in path else ""
         if suffix in {"jpg", "jpeg", "png", "bmp", "webp"}:
             bus.load_target_image.emit(path)
@@ -1044,7 +1028,7 @@ class MainWindow(QMainWindow):
         # also propagate the empty list to VM via _on_clear_faces.
         self._center_pane.timeline.set(0)
         self._on_clear_faces()
-        self._tooltip_label.setText(f"Loading: {path}")
+        self._tooltip_label.setText(f"正在打开 {path}")
 
     def _on_source_face_selection_changed(self, paths: list) -> None:
         """Driven by the source-faces list's native selection model.
@@ -1057,6 +1041,9 @@ class MainWindow(QMainWindow):
         if paths and self._active_merged_embedding is not None:
             self._active_merged_embedding = None
         # Compute embeddings for newly-selected, uncached paths.
+        if self.live.active:
+            self.live.sources(paths)
+            return
         skipped: list[str] = []
         cache_grew = False
         for path in paths:
@@ -1084,14 +1071,20 @@ class MainWindow(QMainWindow):
 
         if skipped:
             self._tooltip_label.setText(
-                f"Source: {len(usable)} selected; "
-                f"skipped (no face detected): {', '.join(skipped[:3])}"
+                f"已选 {len(usable)} 张，"
+                f"未检测到人脸，跳过 {', '.join(skipped[:3])}"
                 + ("…" if len(skipped) > 3 else "")
             )
 
         # Apply to the currently-selected Found Face only. Each found
         # face holds its own embedding, so the user clicks a target slot
         # first and then picks sources/embeddings to fill it.
+        self._apply_sources(usable)
+
+    def _apply_sources(self, paths, index=None):
+        usable = [p for p in paths if p in self._source_face_embeddings]
+        if index is None or index == self._center_pane.found_faces_gallery.selected_index():
+            self._selected_source_paths = usable
         if not usable:
             return
         embs = [self._source_face_embeddings[p] for p in usable]
@@ -1103,7 +1096,7 @@ class MainWindow(QMainWindow):
             merged = np.mean(np.stack(embs, axis=0), axis=0)
         self._apply_to_selected_slot(
             merged, list(usable),
-            label=f"{len(usable)} source face(s) ({mode})",
+            label=f"{len(usable)} 张素材脸 ({mode})", index=index,
         )
 
     def _compute_source_embedding(self, path: str):
@@ -1168,25 +1161,20 @@ class MainWindow(QMainWindow):
             '<a href="https://www.paypal.com/donate/'
             '?hosted_button_id=Y5SB9LSXFGRF2" '
             'style="color:#E5B854;text-decoration:none;">'
-            '♥ Support Rope — Donate via PayPal</a>'
+            '♥ 支持 Rope</a>'
         )
         donate.setOpenExternalLinks(True)
         donate.setTextInteractionFlags(Qt.TextBrowserInteraction)
         donate.setCursor(Qt.PointingHandCursor)
         donate.setStyleSheet("font-size: 9pt;")
-        donate.setToolTip("Opens the PayPal donation page in your browser")
+        donate.setToolTip("在浏览器中打开作者的 PayPal 捐赠页面")
         layout.addWidget(donate)
-
-        layout.addStretch(1)
-
-        # The hover-info / status label is retained as a hidden sink: the
-        # many widgets that call add_info_frame(self._tooltip_label) plus
-        # the ~40 setText(...) status updates keep working, but nothing is
-        # rendered — the help text is no longer shown (the donation link
-        # takes its place in the bottom bar).
-        self._tooltip_label = Text(text="", tier=1)
-        self._tooltip_label.setParent(bar)
-        self._tooltip_label.setVisible(False)
+        from PySide6.QtWidgets import QSizePolicy
+        self._tooltip_label = Text(text="选择本地媒体，或点击「屏幕捕获」框选播放器", tier=1)
+        self._tooltip_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._tooltip_label.setTextFormat(Qt.PlainText)
+        self._tooltip_label.setStyleSheet("padding-left:6px; color:#c9ccd5;")
+        layout.addWidget(self._tooltip_label, 1)
 
         # VRAM indicator anchored bottom-right. Updates flow in via
         # bus.vram_updated, which the coordinator polls on its idle tick.
@@ -1199,6 +1187,16 @@ class MainWindow(QMainWindow):
     # ----- Settings persistence ---------------------------------------------------
 
     def closeEvent(self, event) -> None:
+        vm = getattr(getattr(self, "_coordinator", None), "vm", None)
+        if getattr(vm, "record", False):
+            if vm.play:
+                vm.play_video("stop_from_gui")
+            event.ignore()
+            QTimer.singleShot(350, self.close)
+            return
+        self.live.exit(closing=True)
+        if hasattr(vm, "shutdown"):
+            vm.shutdown()
         geom = self.geometry()
         self.settings.dock_win_geom = [geom.width(), geom.height(), geom.x(), geom.y()]
         self.settings.splitter_main_sizes = list(self.main_splitter.sizes())
@@ -1224,11 +1222,11 @@ class MainWindow(QMainWindow):
         """
         rgb = self._center_pane.preview.last_frame_rgb()
         if rgb is None:
-            self._tooltip_label.setText("Save Image: no frame in preview yet")
+            self._tooltip_label.setText("当前没有可保存的画面")
             return
         folder = self.settings.saved_videos
         if not folder or not os.path.isdir(folder):
-            self._tooltip_label.setText("Save Image: pick a valid Output Folder first")
+            self._tooltip_label.setText("请先设置有效的输出文件夹")
             return
         media = getattr(self, "_current_media_path", None)
         base = os.path.splitext(os.path.basename(media))[0] if media else "rope"
@@ -1237,13 +1235,13 @@ class MainWindow(QMainWindow):
         try:
             cv2.imwrite(filename, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
         except cv2.error as exc:
-            self._tooltip_label.setText(f"Save Image failed: {exc}")
+            self._tooltip_label.setText(f"保存失败，{exc}")
             return
-        self._tooltip_label.setText(f"Saved {filename}")
+        self._tooltip_label.setText(f"已保存到 {filename}")
 
     def _on_pick_output_folder(self, *_args) -> None:
         start = self.settings.saved_videos or ""
-        path = QFileDialog.getExistingDirectory(self, "Select Output Folder", start)
+        path = QFileDialog.getExistingDirectory(self, "选择输出文件夹", start)
         if not path:
             return
         self.settings.saved_videos = path
@@ -1253,7 +1251,7 @@ class MainWindow(QMainWindow):
 
     def _on_pick_models_folder(self) -> None:
         start = self.settings.models_folder or ""
-        path = QFileDialog.getExistingDirectory(self, "Select Models Folder", start)
+        path = QFileDialog.getExistingDirectory(self, "选择模型文件夹", start)
         if not path:
             return
         self.settings.models_folder = path
@@ -1269,18 +1267,18 @@ class MainWindow(QMainWindow):
                 models.set_models_folder(path)
             except Exception as exc:
                 self._tooltip_label.setText(
-                    f"Models folder set to {path}, but live-apply failed: {exc}"
+                    f"已保存路径 {path}，应用失败，{exc}"
                 )
                 return
-        self._tooltip_label.setText(f"Models folder set to {path}")
+        self._tooltip_label.setText(f"模型文件夹已设为 {path}")
 
     def _on_pick_embed_file(self, *_args) -> None:
         current = self.settings.merged_embeddings_file or "merged_embeddings.txt"
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select Embedding File",
+            "选择人脸特征文件",
             current,
-            "Embedding files (*.txt);;All files (*)",
+            "人脸特征 (*.txt);;所有文件 (*)",
         )
         if not path:
             return
@@ -1293,38 +1291,47 @@ class MainWindow(QMainWindow):
         self._center_pane.embeddings_pane.set_source_path(path)
 
     def _on_clear_vram(self, *_args) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            self.live.tell("请先切回视频模式再操作模型")
+            return
         coord = getattr(self, "_coordinator", None) or getattr(self, "_coordinator_ref", None)
         models = getattr(coord, "models", None) if coord is not None else None
         if models is None or not hasattr(models, "delete_models"):
-            self._tooltip_label.setText("Clear VRAM: Models instance unavailable")
+            self._tooltip_label.setText("模型未就绪，无法释放显存")
             return
         try:
             models.delete_models()
         except Exception as exc:
-            self._tooltip_label.setText(f"Clear VRAM failed: {exc}")
+            self._tooltip_label.setText(f"释放显存失败，{exc}")
             return
-        self._tooltip_label.setText("Cleared all ONNX models from VRAM")
+        self._tooltip_label.setText("已释放所有 ONNX 模型占用的显存")
 
     @Slot(str)
     def _on_model_unload(self, attr_name: str) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            self.live.tell("请先切回视频模式再操作模型")
+            return
         coord = getattr(self, "_coordinator", None)
         models = getattr(coord, "models", None) if coord is not None else None
         if models is None or not hasattr(models, "unload_model"):
-            self._tooltip_label.setText("Unload: Models instance unavailable")
+            self._tooltip_label.setText("模型未就绪，无法卸载")
             return
         try:
             models.unload_model(attr_name)
         except Exception as exc:
-            self._tooltip_label.setText(f"Unload {attr_name} failed: {exc}")
+            self._tooltip_label.setText(f"卸载 {attr_name} 失败，{exc}")
             return
-        self._tooltip_label.setText(f"Unloaded {attr_name}")
+        self._tooltip_label.setText(f"已卸载 {attr_name}")
 
     @Slot(str, str)
     def _on_model_backend_changed(self, attr_name: str, backend: str) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            self.live.tell("请先切回视频模式再操作模型")
+            return
         coord = getattr(self, "_coordinator", None)
         models = getattr(coord, "models", None) if coord is not None else None
         if models is None or not hasattr(models, "set_backend_preference"):
-            self._tooltip_label.setText("Backend: Models instance unavailable")
+            self._tooltip_label.setText("模型未就绪，无法切换后端")
             return
         try:
             # unload=True drops the model if loaded so the next inference
@@ -1332,7 +1339,7 @@ class MainWindow(QMainWindow):
             # from the assignment refreshes the inventory table.
             models.set_backend_preference(attr_name, backend, unload=True)
         except Exception as exc:
-            self._tooltip_label.setText(f"Backend {attr_name}: {exc}")
+            self._tooltip_label.setText(f"切换 {attr_name} 后端失败，{exc}")
             return
         # Persist the choice. Settings.model_backends is empty by default
         # and grows entry-by-entry as the user toggles. Removing back to
@@ -1340,7 +1347,7 @@ class MainWindow(QMainWindow):
         # accepts None for that case.
         self.settings.model_backends[attr_name] = backend
         self.settings.save()
-        self._tooltip_label.setText(f"{attr_name}: using {backend.upper()} at next load")
+        self._tooltip_label.setText(f"{attr_name} 下次加载使用 {backend.upper()}")
         # Force a refresh in case the model wasn't loaded (no
         # vram_updated will fire) — the button label still needs to flip.
         self._params_pane.refresh_models_inventory(
@@ -1358,6 +1365,9 @@ class MainWindow(QMainWindow):
             )
 
     def _on_benchmark(self, *_args) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            self.live.tell("请先切回视频模式再操作模型")
+            return
         # Toggle: if a play/record is already active, treat the click as
         # a stop (which will print the bench report if bench mode is
         # active). Otherwise start a benchmark run, which behaves like
@@ -1366,16 +1376,19 @@ class MainWindow(QMainWindow):
             bus.play_video.emit("stop_from_gui")
             self._is_playing = False
             self._is_recording = False
-            self._tooltip_label.setText("Benchmark: stopping (report prints to console)")
+            self._tooltip_label.setText("正在停止测速，报告写入日志")
         else:
             bus.play_video.emit("benchmark")
             self._is_playing = True
-            self._tooltip_label.setText("Benchmark: running (no sync — stop manually or wait for EOF)")
+            self._tooltip_label.setText("正在测速，可手动停止或等待视频结束")
         self._record_armed = False
         self._center_pane.set_play_state(self._is_playing)
         self._center_pane.set_record_state(self._is_recording or self._record_armed)
 
     def _on_benchmark_headless(self, *_args) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            self.live.tell("请先切回视频模式再操作模型")
+            return
         # Same toggle semantics as Benchmark, but routes through the
         # benchmark_headless command which tells VideoManager to skip
         # _publish_frame. Frame outputs are counted into the bench
@@ -1387,14 +1400,14 @@ class MainWindow(QMainWindow):
             self._is_playing = False
             self._is_recording = False
             self._tooltip_label.setText(
-                "Benchmark (Headless): stopping (report prints to console)"
+                "正在停止后台测速，报告写入日志"
             )
         else:
             bus.play_video.emit("benchmark_headless")
             self._is_playing = True
             self._tooltip_label.setText(
-                "Benchmark (Headless): running, preview disabled — "
-                "stop manually or wait for EOF"
+                "正在后台测速，预览已关闭。"
+                "可手动停止或等待视频结束。"
             )
         self._record_armed = False
         self._center_pane.set_play_state(self._is_playing)
@@ -1408,6 +1421,8 @@ class MainWindow(QMainWindow):
             self._params_pane.apply_values(values, emit=True)
 
     def _on_params_changed(self, snapshot: dict) -> None:
+        if getattr(getattr(self, "live", None), "worker", None):
+            self.live.worker.target_fps = min(60, max(10, float(snapshot.get("CaptureFPSSlider", 30))))
         bus.parameters_changed.emit(snapshot)
         # Settings-level toggles that affect Models internals — apply
         # them eagerly so the next swap call sees the new state.
@@ -1416,7 +1431,7 @@ class MainWindow(QMainWindow):
         # cheap. We also re-prime the [N/M] load-progress expectation
         # because both mode and ThreadsSlider changes invalidate it.
         models = self._get_models()
-        if models is not None:
+        if models is not None and not getattr(getattr(self, "live", None), "active", False):
             mode = str(snapshot.get("ModelSessionsTextSel", "Shared"))
             setter = getattr(models, "set_model_session_mode", None)
             if callable(setter):
@@ -1438,6 +1453,8 @@ class MainWindow(QMainWindow):
         self.settings.save()
 
     def _refresh_current_frame(self) -> None:
+        if getattr(getattr(self,"live",None),"active",False):
+            return
         """Re-request the timeline's current frame from VideoManager so
         the preview reflects any state change (parameters, source-face
         assignments, control toggles).
@@ -1479,21 +1496,21 @@ class MainWindow(QMainWindow):
         if action == "save":
             try:
                 save_params(self._params_pane.values, SAVED_PARAMETERS_JSON)
-                self._tooltip_label.setText(f"Saved {len(self._params_pane.values)} parameters")
+                self._tooltip_label.setText(f"已保存 {len(self._params_pane.values)} 项参数")
             except OSError as exc:
-                QMessageBox.warning(self, "Save failed", str(exc))
+                QMessageBox.warning(self, "保存失败", str(exc))
         elif action == "load":
             values = load_params(SAVED_PARAMETERS_JSON)
             if not values:
-                self._tooltip_label.setText("No saved_parameters.json found")
+                self._tooltip_label.setText("没有找到已保存的参数")
                 return
             self._params_pane.apply_values(values, emit=True)
             # apply_values(emit=True) routes through _on_params_changed
             # which already calls _refresh_current_frame.
-            self._tooltip_label.setText(f"Loaded {len(values)} parameters")
+            self._tooltip_label.setText(f"已载入 {len(values)} 项参数")
         elif action == "default":
             self._params_pane.load_defaults(emit=True)
-            self._tooltip_label.setText("Parameters reset to defaults")
+            self._tooltip_label.setText("已恢复默认参数")
 
     def _on_params_button_clicked(self, name: str) -> None:
         """Route parameter-pane button clicks. Covers in-section
@@ -1518,13 +1535,13 @@ class MainWindow(QMainWindow):
                 touched += 1
             if touched == 0:
                 self._tooltip_label.setText(
-                    "HF Refine: no assigned target faces to refine."
+                    "请先为目标脸指定素材"
                 )
                 return
             self._refresh_current_frame()
             self._tooltip_label.setText(
-                f"HF Refine: queued re-measurement on {touched} face(s) "
-                "for the next swap."
+                f"下次换脸将重新计算 {touched} 张脸的校正量"
+                ""
             )
         elif name == "HFClearCacheButton":
             cleared = 0
@@ -1536,5 +1553,5 @@ class MainWindow(QMainWindow):
                 slot["HFRefinePending"] = False
             self._refresh_current_frame()
             self._tooltip_label.setText(
-                f"HF Clear: dropped cached corrections on {cleared} face(s)."
+                f"已清空 {cleared} 张脸的校正数据"
             )

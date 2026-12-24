@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
+from rope.qt.zh_cn import zh
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -184,13 +185,13 @@ class ParametersPane(QFrame):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Tabbed container: existing parameter UI under "Parameters",
-        # an empty "Settings" page reserved for future controls.
+        # Tabbed container: existing parameter UI under "换脸参数",
+        # an empty "设置" page reserved for future controls.
         self._tabs = QTabWidget()
         self._tabs.setDocumentMode(True)
         outer.addWidget(self._tabs)
 
-        # --- "Parameters" tab: IO row + scrollable parameter list ----------
+        # --- "换脸参数" tab: IO row + scrollable parameter list ----------
         params_tab = QWidget()
         params_tab.setProperty("panelTier", "3")
         params_layout = QVBoxLayout(params_tab)
@@ -236,9 +237,9 @@ class ParametersPane(QFrame):
         body_layout.addWidget(params_filler, stretch=1)
         self._scroll.setWidget(body)
 
-        self._tabs.addTab(params_tab, "Parameters")
+        self._tabs.addTab(params_tab, "换脸参数")
 
-        # --- "Settings" tab: system-level controls (threading,
+        # --- "设置" tab: system-level controls (threading,
         # detection, recording). Built with the same _build_section
         # machinery as the Parameters tab so widgets register into
         # self.widgets / self.values uniformly — host code reads
@@ -266,17 +267,17 @@ class ParametersPane(QFrame):
         # section style for visual consistency.
         dirs_frame, dirs_body = self._build_collapsible_group("Directories / Files")
         mf_frame, self._models_folder_label = self._build_path_picker_row(
-            "Models Folder", "./models  (default)",
+            "模型文件夹", "./models（默认）",
             self.models_folder_pick_requested,
         )
         dirs_body.addWidget(mf_frame)
         of_frame, self._output_folder_label = self._build_path_picker_row(
-            "Output Folder", "(not set)",
+            "输出文件夹", "尚未设置",
             self.output_folder_pick_requested,
         )
         dirs_body.addWidget(of_frame)
         ef_frame, self._embeddings_file_label = self._build_path_picker_row(
-            "Embeddings File", "(not set)",
+            "人脸特征文件", "尚未设置",
             self.embeddings_file_pick_requested,
         )
         dirs_body.addWidget(ef_frame)
@@ -287,6 +288,7 @@ class ParametersPane(QFrame):
         # per file). Wrapped in the same collapsible-group style as
         # Directories / Files so both Settings groups read the same.
         models_frame, models_body = self._build_collapsible_group("Models")
+        self.model_controls = (mf_frame, models_frame)
         models_body.addWidget(self._build_models_inventory())
         settings_body_lay.addWidget(models_frame)
 
@@ -326,7 +328,8 @@ class ParametersPane(QFrame):
         settings_body_lay.addWidget(settings_filler, stretch=1)
         settings_scroll.setWidget(settings_body)
 
-        self._tabs.addTab(settings_tab, "Settings")
+        self._tabs.addTab(settings_tab, "设置")
+        self.model_controls += (self.widgets["ModelSessionsTextSel"],)
 
     def _build_collapsible_group(self, title: str) -> tuple[QFrame, QVBoxLayout]:
         """Collapsible-section shell for arbitrary child widgets.
@@ -345,7 +348,7 @@ class ParametersPane(QFrame):
         lay.setSpacing(0)
 
         header = QToolButton()
-        header.setText(title)
+        header.setText(zh(title))
         header.setCheckable(True)
         header.setChecked(True)
         header.setArrowType(Qt.DownArrow)
@@ -408,7 +411,7 @@ class ParametersPane(QFrame):
         value_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(value_label, stretch=1)
 
-        browse = QPushButton("Browse…")
+        browse = QPushButton("浏览…")
         browse.setCursor(Qt.PointingHandCursor)
         browse.clicked.connect(signal.emit)
         row.addWidget(browse)
@@ -424,7 +427,7 @@ class ParametersPane(QFrame):
             self._output_folder_label.setText(path)
             self._output_folder_label.setToolTip(path)
         else:
-            self._output_folder_label.setText("(not set)")
+            self._output_folder_label.setText("尚未设置")
             self._output_folder_label.setToolTip("")
 
     def set_embeddings_file(self, path: str | None) -> None:
@@ -435,11 +438,11 @@ class ParametersPane(QFrame):
             self._embeddings_file_label.setText(path)
             self._embeddings_file_label.setToolTip(path)
         else:
-            self._embeddings_file_label.setText("(not set)")
+            self._embeddings_file_label.setText("尚未设置")
             self._embeddings_file_label.setToolTip("")
 
     def set_models_folder(self, path: str | None) -> None:
-        """Update the displayed path under "Models Folder" in the
+        """Update the displayed path under "模型文件夹" in the
         Settings tab and re-check the inventory's Present/Missing
         statuses against the new folder. Pass None to revert to the
         default-label."""
@@ -451,12 +454,12 @@ class ParametersPane(QFrame):
                 self._models_folder_label.setText(path)
                 self._models_folder_label.setToolTip(path)
             else:
-                self._models_folder_label.setText("./models  (default)")
+                self._models_folder_label.setText("./models（默认）")
                 self._models_folder_label.setToolTip("")
         self.refresh_models_inventory(self._models_folder_value)
 
     def _build_models_inventory(self) -> QFrame:
-        """Build the "Required Models" table inside the Settings tab.
+        """Build the "模型状态" table inside the Settings tab.
 
         Columns: filename | ONNX | Backend | Loaded | Unload.
         ONNX column reports on-disk presence. Backend is a toggle
@@ -477,13 +480,13 @@ class ParametersPane(QFrame):
         # Header row: title + Refresh button.
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("Required Models")
+        title = QLabel("模型状态")
         title.setStyleSheet(
             "color: #FFFFFF; font-size: 10pt; font-weight: bold;"
         )
         header.addWidget(title)
         header.addStretch()
-        refresh = QPushButton("Refresh")
+        refresh = QPushButton("刷新")
         refresh.setCursor(Qt.PointingHandCursor)
         refresh.clicked.connect(self._on_models_inventory_refresh_clicked)
         header.addWidget(refresh)
@@ -495,7 +498,7 @@ class ParametersPane(QFrame):
         grid.setVerticalSpacing(2)
         grid.setContentsMargins(0, 4, 0, 0)
         col_hdr_style = "color: #AAAAAA; font-size: 8pt; font-weight: bold;"
-        for col, text in enumerate(["File", "ONNX", "Backend", "Loaded", ""]):
+        for col, text in enumerate(["文件", "ONNX", "后端", "加载状态", ""]):
             h = QLabel(text)
             h.setStyleSheet(col_hdr_style)
             grid.addWidget(h, 0, col)
@@ -534,7 +537,7 @@ class ParametersPane(QFrame):
             # tooltip below still surfaces the full name on hover.
             name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             if required:
-                name_label.setToolTip(f"{role} — required for baseline swap")
+                name_label.setToolTip(f"{role} · 基础换脸必需")
             else:
                 name_label.setToolTip(role)
 
@@ -549,11 +552,7 @@ class ParametersPane(QFrame):
                 backend_btn = QPushButton("ONNX")
                 backend_btn.setCursor(Qt.PointingHandCursor)
                 backend_btn.setMaximumWidth(60)
-                backend_btn.setToolTip(
-                    "Click to switch the provider ORT picks at the next load.\n"
-                    "TRT = TensorrtExecutionProvider (builds + caches engine\n"
-                    "internally on first run). ONNX = CUDAExecutionProvider."
-                )
+                backend_btn.setToolTip("切换下一次加载使用的后端。TRT 首次运行会生成缓存。ONNX 使用 CUDA。")
                 backend_btn.clicked.connect(
                     lambda _c=False, attr=models_attr: self._on_backend_toggle_clicked(attr)
                 )
@@ -567,7 +566,7 @@ class ParametersPane(QFrame):
             self._models_loaded_labels[fname] = loaded_label
 
             if models_attr:
-                unload_btn = QPushButton("Unload")
+                unload_btn = QPushButton("卸载")
                 unload_btn.setCursor(Qt.PointingHandCursor)
                 unload_btn.setEnabled(False)
                 unload_btn.setMaximumWidth(60)
@@ -589,7 +588,7 @@ class ParametersPane(QFrame):
         grid.setColumnStretch(0, 1)
         lay.addLayout(grid)
 
-        legend = QLabel("* required for a baseline swap")
+        legend = QLabel("* 基础换脸必需的模型")
         legend.setStyleSheet("color: #777777; font-size: 8pt; font-style: italic;")
         lay.addWidget(legend)
 
@@ -666,7 +665,7 @@ class ParametersPane(QFrame):
                     elif uses_trt is False:
                         loaded_label.setText("✓ ONNX")
                     else:
-                        loaded_label.setText("✓ Loaded")
+                        loaded_label.setText("✓ 已加载")
                     loaded_label.setStyleSheet(
                         "color: #5FD35F; font-size: 9pt; font-weight: bold;"
                     )
@@ -701,12 +700,12 @@ class ParametersPane(QFrame):
     @staticmethod
     def _set_presence(label: QLabel, present: bool) -> None:
         if present:
-            label.setText("✓ Present")
+            label.setText("✓ 存在")
             label.setStyleSheet(
                 "color: #5FD35F; font-size: 9pt; font-weight: bold;"
             )
         else:
-            label.setText("✗ Missing")
+            label.setText("✗ 缺失")
             label.setStyleSheet(
                 "color: #D35F5F; font-size: 9pt; font-weight: bold;"
             )
@@ -721,7 +720,7 @@ class ParametersPane(QFrame):
         # Clickable header — QToolButton with a disclosure arrow that
         # flips between Down (expanded) and Right (collapsed).
         header = QToolButton()
-        header.setText(title)
+        header.setText(zh(title))
         header.setCheckable(True)
         header.setChecked(True)
         header.setArrowType(Qt.DownArrow)
@@ -745,7 +744,7 @@ class ParametersPane(QFrame):
         body_lay.setContentsMargins(8, 4, 8, 6)
         body_lay.setSpacing(4)
         for name in names:
-            # HF cache buttons collapse into one right-justified "Cache:"
+            # HF cache buttons collapse into one right-justified "校正缓存"
             # row instead of one button per line. HFRefineButton builds
             # the row (with both buttons); HFClearCacheButton is consumed
             # there, so skip it when the loop reaches it.
@@ -753,7 +752,7 @@ class ParametersPane(QFrame):
                 continue
             if name == "HFRefineButton":
                 body_lay.addWidget(self._build_grouped_button_row(
-                    "Cache:", ["HFRefineButton", "HFClearCacheButton"], align="right",
+                    "校正缓存", ["HFRefineButton", "HFClearCacheButton"], align="right",
                 ))
                 continue
 

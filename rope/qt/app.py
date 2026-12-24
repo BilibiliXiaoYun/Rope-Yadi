@@ -29,6 +29,10 @@ def run(skip_backend: bool = False) -> int:
     where loading ONNX models is slow and unnecessary.
     """
     app = QApplication.instance() or QApplication(sys.argv)
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+    translator = QTranslator(app)
+    if translator.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(translator)
     _load_stylesheet(app)
 
     if skip_backend:
@@ -51,20 +55,13 @@ def run(skip_backend: bool = False) -> int:
     # lazily loaded. set_models_folder is a no-op when the path matches
     # the default, so first-run startup pays nothing.
     saved_folder = getattr(window.settings, "models_folder", None)
-    if saved_folder:
+    if saved_folder and models is not None:
         models.set_models_folder(saved_folder)
     coordinator = Coordinator(models=models, vm=vm)
 
     # Phase A smoke probe: prove signals connect end-to-end. Removed once
     # widgets land in Phase B/C and emit real signals.
-    bus.frame_ready.connect(lambda _frame, requested: window.statusBar().showMessage(
-        f"frame_ready (requested={requested})", 2000
-    ))
-    bus.stop_play.connect(lambda: window.statusBar().showMessage("stop_play", 2000))
-    bus.slider_length_changed.connect(
-        lambda n: window.statusBar().showMessage(f"slider_length_changed={n}", 2000)
-    )
-
+    # MainWindow already shows frame and action feedback in the bottom bar.
     window.show()
     # Keep a reference so the coordinator isn't GC'd
     window._coordinator = coordinator

@@ -224,16 +224,16 @@ class EmbeddingsPane(QFrame):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        self._title = QLabel("Embeddings")
+        self._title = QLabel("人脸特征库")
         self._title.setStyleSheet("font-weight: bold;")
         header.addWidget(self._title)
         self._count_label = QLabel("(0)")
         self._count_label.setStyleSheet("color: #B0B0B0;")
         header.addWidget(self._count_label)
         header.addStretch()
-        self._save_btn = QPushButton("Save Current...")
+        self._save_btn = QPushButton("保存当前特征…")
         self._save_btn.clicked.connect(self.save_current_requested)
-        self._refresh_btn = QPushButton("Refresh")
+        self._refresh_btn = QPushButton("刷新")
         self._refresh_btn.clicked.connect(self.reload_from_disk)
         header.addWidget(self._save_btn)
         header.addWidget(self._refresh_btn)
@@ -336,7 +336,7 @@ class EmbeddingsPane(QFrame):
         try:
             write_merged_embeddings(self._path, self._entries)
         except OSError as e:
-            QMessageBox.warning(self, "Embeddings", f"Failed to write {self._path}: {e}")
+            QMessageBox.warning(self, "人脸特征库", f"无法写入 {self._path}，{e}")
 
     def _persist_and_rebuild(self) -> None:
         self._persist()
@@ -441,18 +441,18 @@ class EmbeddingsPane(QFrame):
             return
         name = item.data(Qt.UserRole)
         menu = QMenu(self)
-        act_rename = menu.addAction("Rename...")
-        act_delete = menu.addAction("Delete")
+        act_rename = menu.addAction("重命名…")
+        act_delete = menu.addAction("删除")
         action = menu.exec(self._list.viewport().mapToGlobal(pos))
         if action == act_rename:
             new, ok = QInputDialog.getText(
-                self, "Rename Embedding", "New name:", text=name,
+                self, "重命名特征", "新名称", text=name,
             )
             if ok and new and new != name:
                 self.rename_entry(name, new)
         elif action == act_delete:
             if QMessageBox.question(
-                self, "Delete Embedding",
-                f"Delete '{name}'?",
+                self, "删除特征",
+                f"确定删除特征「{name}」吗？",
             ) == QMessageBox.Yes:
                 self.delete_entry(name)

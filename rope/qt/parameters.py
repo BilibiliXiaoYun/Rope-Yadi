@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal
 
 from rope.qt._default_data import DEFAULT_DATA
+from rope.qt.zh_cn import zh, info, localize_parameters
 
 
 ControlScope = Literal["control", "parameter", "merge"]
@@ -39,7 +40,7 @@ class SliderParam:
     @property
     def inc(self) -> float: return DEFAULT_DATA[self.name + "Inc"]
     @property
-    def info_text(self) -> str: return DEFAULT_DATA.get(self.name + "InfoText", "")
+    def info_text(self) -> str: return info(self.name) or DEFAULT_DATA.get(self.name + "InfoText", "")
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,7 @@ class SwitchParam:
     @property
     def default(self) -> bool: return bool(DEFAULT_DATA.get(self.name + "State", False))
     @property
-    def info_text(self) -> str: return DEFAULT_DATA.get(self.name + "InfoText", "")
+    def info_text(self) -> str: return info(self.name) or DEFAULT_DATA.get(self.name + "InfoText", "")
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ class SelectParam:
     @property
     def modes(self) -> list[str]: return list(DEFAULT_DATA[self.name + "Modes"])
     @property
-    def info_text(self) -> str: return DEFAULT_DATA.get(self.name + "InfoText", "")
+    def info_text(self) -> str: return info(self.name) or DEFAULT_DATA.get(self.name + "InfoText", "")
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ class EntryParam:
     @property
     def default(self) -> str: return DEFAULT_DATA.get(self.name, "")
     @property
-    def info_text(self) -> str: return DEFAULT_DATA.get(self.name + "InfoText", "")
+    def info_text(self) -> str: return info(self.name) or DEFAULT_DATA.get(self.name + "InfoText", "")
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ class ButtonParam:
     kind: Literal["button"] = field(default="button", init=False)
 
     @property
-    def text(self) -> str: return DEFAULT_DATA.get(self.name + "Text", "")
+    def text(self) -> str: return zh(DEFAULT_DATA.get(self.name + "Text", ""))
     @property
     def display(self) -> ButtonDisplay: return DEFAULT_DATA.get(self.name + "Display", "both")
     @property
@@ -105,7 +106,7 @@ class ButtonParam:
     @property
     def default(self) -> bool: return bool(DEFAULT_DATA.get(self.name + "State", False))
     @property
-    def info_text(self) -> str: return DEFAULT_DATA.get(self.name + "InfoText", "")
+    def info_text(self) -> str: return info(self.name) or DEFAULT_DATA.get(self.name + "InfoText", "")
 
 
 Parameter = SliderParam | SwitchParam | SelectParam | EntryParam | ButtonParam
@@ -241,6 +242,7 @@ PARAMETERS: list[Parameter] = [
 ]
 
 
+PARAMETERS = list(localize_parameters(PARAMETERS))
 PARAMETER_BY_NAME: dict[str, Parameter] = {p.name: p for p in PARAMETERS}
 
 
