@@ -1,3 +1,2 @@
-call venv\Scripts\activate.bat
-python Rope.py 
-pause
+@echo off
+call "%~dp0Rope Yadi.cmd"

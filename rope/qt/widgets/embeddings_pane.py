@@ -155,7 +155,7 @@ def write_merged_embeddings(path: str, entries: list[tuple[str, np.ndarray]]) ->
 # Warm gold tint marking embeddings that are the assigned source for
 # the currently-selected Found Face. Mirrors left_pane._ASSIGNED_TINT.
 _ASSIGNED_TINT = QColor("#4A3D1A")
-_ASSIGNED_FG = QColor("#E5B854")
+_ASSIGNED_FG = QColor("#aaa1ff")
 _DEFAULT_FG = QColor("#D0D0D0")
 
 # Custom data role marking an item as an assigned source of the
@@ -171,7 +171,7 @@ class _AssignedBorderDelegate(QStyledItemDelegate):
     on top of Qt's selection painting so both states stay readable
     simultaneously."""
 
-    BORDER_COLOR = QColor("#FFD400")
+    BORDER_COLOR = QColor("#b7acff")
     BORDER_WIDTH = 2
 
     def paint(self, painter, option, index):

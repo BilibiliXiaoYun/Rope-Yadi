@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QSizePolicy, QWidget
 _TROUGH_COLOR = QColor("#43474D")
 _PLAYHEAD_COLOR = QColor("#FFFFFF")
 _MARKER_COLOR = QColor("light goldenrod")
-_BG_COLOR = QColor("#212126")
+_BG_COLOR = QColor("#191b25")
 
 _SLIDER_PAD_LEFT = 20
 _SLIDER_PAD_RIGHT = 20

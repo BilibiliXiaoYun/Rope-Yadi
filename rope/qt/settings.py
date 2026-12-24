@@ -58,7 +58,22 @@ class Settings:
     def load(cls, path: Path | str = DATA_JSON) -> "Settings":
         p = Path(path)
         if not p.is_file():
-            return cls()
+            base = Path.cwd()
+            examples = base / "Examples"
+            folder = base / "models"
+            if not folder.is_dir() and (base.parent / "Rope-Bronze/models").is_dir():
+                folder = base.parent / "Rope-Bronze/models"
+            initial = cls(
+                source_videos=str(examples/"Media") if (examples/"Media").is_dir() else None,
+                source_faces=str(examples/"Faces") if (examples/"Faces").is_dir() else None,
+                saved_videos=str(base/"Output") if (base/"Output").is_dir() else None,
+                models_folder=str(folder) if folder.is_dir() else None,
+                params_collapsed={"Restorer": True, "Orientation": True, "Likeness / Fidelity": True,
+                                  "Masking": True, "Face Adjustments": True},
+                splitter_main_sizes=[270,920,410],
+                splitter_center_sizes=[770,88],
+            )
+            return initial
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):

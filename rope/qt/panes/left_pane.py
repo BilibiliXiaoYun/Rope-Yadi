@@ -107,11 +107,11 @@ _ITEM_QSS = (
     # the full item rect (icon + text), so the highlight covers the whole
     # tile rather than just the label strip — which is what setBackground()
     # on a QListWidgetItem suffers from in icon mode.
-    "QListWidget { background-color: #28282E; border: 0; }"
+    "QListWidget { background-color: #22232e; border: 0; }"
     "QListWidget::item { color: #D0D0D0; padding: 4px; }"
     "QListWidget::item:hover { background-color: #2A2A40; }"
-    "QListWidget::item:selected { background-color: #3A3A50; color: #E5B854; }"
-    "QListWidget::item:selected:!active { background-color: #3A3A50; color: #E5B854; }"
+    "QListWidget::item:selected { background-color: #3A3A50; color: #aaa1ff; }"
+    "QListWidget::item:selected:!active { background-color: #3A3A50; color: #aaa1ff; }"
 )
 
 
@@ -120,7 +120,7 @@ _ITEM_QSS = (
 # selection tint so both states are simultaneously readable when a
 # user-selected item is also an assigned source.
 _ASSIGNED_TINT = QColor("#4A3D1A")
-_ASSIGNED_FG = QColor("#E5B854")
+_ASSIGNED_FG = QColor("#aaa1ff")
 _DEFAULT_FG = QColor("#D0D0D0")
 
 # Custom data role marking an item as an assigned source of the
@@ -136,7 +136,7 @@ class _AssignedBorderDelegate(QStyledItemDelegate):
     user can see selection and assigned state simultaneously instead
     of selection overriding the gold background tint."""
 
-    BORDER_COLOR = QColor("#FFD400")
+    BORDER_COLOR = QColor("#b7acff")
     BORDER_WIDTH = 2
 
     def paint(self, painter, option, index):

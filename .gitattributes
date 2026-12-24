@@ -3,6 +3,8 @@
 # need CRLF to run under cmd.exe.
 * text=auto eol=lf
 *.bat text eol=crlf
+*.cmd text eol=crlf
+/.claude export-ignore
 
 # Binary assets — never touch line endings.
 *.png binary

@@ -66,17 +66,17 @@ class _FaceTile(QLabel):
         # state is shown via background tint so both states are readable
         # when a single tile is both assigned and selected.
         if self._selected:
-            bg = "#3A3530" if self._assigned else "#2E2E36"
+            bg = "#322e4c" if self._assigned else "#2E2E36"
             self.setStyleSheet(
-                f"background-color: {bg}; border: 3px solid #FFD400; padding: 1px;"
+                f"background-color: {bg}; border: 3px solid #b7acff; padding: 1px;"
             )
         elif self._assigned:
             self.setStyleSheet(
-                "background-color: #28282E; border: 2px solid #d10303; padding: 2px;"
+                "background-color: #22232e; border: 2px solid #44c8b0; padding: 2px;"
             )
         else:
             self.setStyleSheet(
-                "background-color: #28282E; border: 2px solid #404040; padding: 2px;"
+                "background-color: #22232e; border: 2px solid #404040; padding: 2px;"
             )
 
     def set_pixmap(self, pix: QPixmap) -> None:
@@ -101,7 +101,7 @@ class FaceGallery(QFrame):
     def __init__(self, *, title: str = "", parent: QWidget | None = None):
         super().__init__(parent)
         # Match source-faces / target-videos / embeddings panes so
-        # Found Faces shares the same #28282E surface tone.
+        # Found Faces shares the same #22232e surface tone.
         self.setProperty("panelTier", "3")
         self.setFixedHeight(THUMB_SIZE + 32)
 

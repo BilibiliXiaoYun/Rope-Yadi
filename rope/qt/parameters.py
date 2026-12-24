@@ -242,6 +242,22 @@ PARAMETERS: list[Parameter] = [
 ]
 
 
+from rope.yadi.profiles import ENGINE
+
+DEFAULT_DATA["YadiSafeDecodeSwitchState"] = True
+DEFAULT_DATA["YadiSafeDecodeSwitchInfoText"] = "新打开的视频使用 CPU 解码，减少显卡解码组件引发的闪退。"
+PARAMETERS.append(SwitchParam("YadiSafeDecodeSwitch", "Compatible video decoding"))
+
+for key, title, initial, tip in ENGINE:
+    if key.endswith("Switch"):
+        DEFAULT_DATA[key+"State"] = initial
+        PARAMETERS.append(SwitchParam(key, title))
+    else:
+        for part, val in (("Amount",initial),("Min",0),("Max",100),("Inc",1)):
+            DEFAULT_DATA[key+part] = val
+        PARAMETERS.append(SliderParam(key, title))
+    DEFAULT_DATA[key+"InfoText"] = tip
+
 PARAMETERS = list(localize_parameters(PARAMETERS))
 PARAMETER_BY_NAME: dict[str, Parameter] = {p.name: p for p in PARAMETERS}
 

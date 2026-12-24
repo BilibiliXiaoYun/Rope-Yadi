@@ -177,6 +177,7 @@ class CenterPane(QFrame):
 
         self.preview_mode = TextSelection(PARAMETER_BY_NAME["PreviewModeTextSel"])
         self.preview_mode.value_changed.connect(lambda _name, value: self.preview_mode_changed.emit(value))
+        lay.addStretch(1)
         lay.addWidget(self.preview_mode, stretch=1)
 
         return row
@@ -185,12 +186,18 @@ class CenterPane(QFrame):
 
     def _build_preview(self) -> QWidget:
         self.preview = PreviewWidget()
-        self.preview.setMinimumHeight(360)
+        self.preview.setMinimumHeight(228)
         self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         # Click anywhere on the preview to toggle play/stop, matching the
         # Tk binding on tk.Label <ButtonRelease-1>.
         self.preview.clicked.connect(self.play_pressed)
-        return self.preview
+        from PySide6.QtWidgets import QStackedWidget
+        from rope.qt.yadi_home import Welcome
+        self.canvas = QStackedWidget()
+        self.welcome = Welcome()
+        self.canvas.addWidget(self.preview)
+        self.canvas.addWidget(self.welcome)
+        return self.canvas
 
     # ---- Play-state helpers ------------------------------------------------------
 

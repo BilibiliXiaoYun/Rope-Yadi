@@ -70,3 +70,19 @@ ui_tiers.svg
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Local Yadi installation, never distribute original inputs or saved identifiers
+/Examples/
+/Output/
+/logs/
+/runtime/
+/private/
+/Try/
+/*.lnk
+/merged_embeddings*.txt
+*.log
+*.dmp
+*.mp4
+*.mkv
+*.safetensors
+*.pt

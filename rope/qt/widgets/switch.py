@@ -35,9 +35,9 @@ _OFF_HOVER_BORDER = QColor("#606070")
 _OFF_KNOB = QColor("#9090A0")
 
 _ON_BG = QColor("#3D3520")
-_ON_BORDER = QColor("#E5B854")
-_ON_HOVER_BORDER = QColor("#FFD400")
-_ON_KNOB = QColor("#FFD400")
+_ON_BORDER = QColor("#aaa1ff")
+_ON_HOVER_BORDER = QColor("#b7acff")
+_ON_KNOB = QColor("#b7acff")
 
 _DIS_BG = QColor("#1A1A1E")
 _DIS_BORDER = QColor("#303034")

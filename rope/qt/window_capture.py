@@ -117,6 +117,26 @@ class WindowCapture:
         self._retry_after = 0.
         self._region = None
         self._busy_since = 0.
+        self.target = None
+        self.source_error = ""
+        self.latency_ms = 0.
+        self._started_at = 0.
+        self.dropped = 0
+        self._generation = 0
+
+    def set_target(self, target):
+        with self._lock:
+            self._epoch += 1
+            self._generation += 1
+            self.target = target
+            self._pending = self._ready = self._region = None
+            self.last_error = self.source_error = ""
+            self._jobs.clear()
+            self._tickets.clear()
+            self._results.clear()
+            self.dropped = 0
+            self.vm.yadi_epoch = self._epoch
+        self._wake.set()
 
     def waiting(self):
         with self._lock:
@@ -168,6 +188,7 @@ class WindowCapture:
     def invalidate(self):
         with self._lock:
             self._epoch += 1
+            self.vm.yadi_epoch = self._epoch
             self._pending = self._ready = None
             self._retry_after = 0.
             self.last_error = ""
@@ -176,6 +197,8 @@ class WindowCapture:
         with self._lock:
             self._active = False
             self._epoch += 1
+            self._generation += 1
+            self.vm.yadi_epoch = self._epoch
             self._pending = self._ready = None
             if cancel:
                 self._jobs.clear()
@@ -249,41 +272,70 @@ class WindowCapture:
             print(f"[WindowCapture] {message} {type(exc).__name__}: {exc}", flush=True)
 
     def _capture_worker(self):
+        from rope.yadi.windows import WindowFeed
+        feed = None
+        generation = -1
         dx, fallback = self._make_backends()
         try:
-            if dx is None and fallback is None:
-                self.last_error = "抓屏初始化失败，请检查 mss"
-                return
             while not self._stop.is_set():
                 self._wake.clear()
                 self._pump()
-                if not self._active:
+                with self._lock:
+                    target, version, active = self.target, self._generation, self._active
+                if version != generation:
+                    if feed:
+                        feed.close()
+                    generation = version
+                    feed = WindowFeed(target) if active and target else None
+                if not active:
                     self._wake.wait(0.1)
                     continue
-                bbox = self.viewfinder.get_capture_bbox()
-                if not bbox or min(bbox["width"],bbox["height"]) < 8:
-                    self._wake.wait(.035)
-                    continue
                 t0 = time.monotonic()
+                rgb = None
+                if target is not None:
+                    if feed is None:
+                        feed = WindowFeed(target)
+                    try:
+                        rgb = feed.next_frame()
+                    except Exception as exc:
+                        if version == self._generation:
+                            self.source_error = str(exc)
+                        self._wake.wait(.16)
+                        continue
+                    if rgb is None:
+                        continue
+                    bbox = dict(hwnd=target.hwnd,width=rgb.shape[1],height=rgb.shape[0])
+                else:
+                    if dx is None and fallback is None:
+                        self.source_error = "区域捕获不可用，请检查 mss"
+                        self._wake.wait(.2)
+                        continue
+                    bbox = self.viewfinder.get_capture_bbox()
+                    if not bbox or min(bbox["width"],bbox["height"]) < 8:
+                        self._wake.wait(.035)
+                        continue
                 with self._lock:
+                    if version != self._generation or not self._active:
+                        continue
                     if self._region != bbox:
                         self._epoch += 1
+                        self.vm.yadi_epoch = self._epoch
                         self._region = bbox
                         self._pending = self._ready = None
                     epoch = self._epoch
-                rgb = None
-                if dx is not None and dx.can_grab(bbox):
+                if target is None and dx is not None and dx.can_grab(bbox):
                     try:
                         rgb = dx.grab(bbox)
                     except Exception as exc:
                         self._problem("切换到兼容抓屏", exc)
                         dx.close()
                         dx = None
-                if rgb is None and fallback is not None:
+                if target is None and rgb is None and fallback is not None:
                     try:
                         rgb = fallback.grab(bbox)
                     except Exception as exc:
-                        self._problem("取景失败，请把蓝框移回屏幕", exc)
+                        self.source_error = "取景失败，请把蓝框移回屏幕"
+                        self._problem(self.source_error, exc)
                         self._wake.wait(.1)
                         continue
                 if rgb is not None:
@@ -293,11 +345,15 @@ class WindowCapture:
                     process = self._needs_swap()
                     with self._lock:
                         if self._active and self._epoch == epoch:
+                            self.source_error = ""
                             if process:
-                                self._pending = (epoch, rgb)
+                                if self._pending is not None:
+                                    self.dropped += 1
+                                self._pending = (epoch, rgb, t0)
                             else:
                                 self._pending = None
                                 self.last_error = ""
+                                self.latency_ms = (time.monotonic()-t0)*1000
                                 self._publish(rgb, rgb)
                     self._pump()
                 self._stop.wait(max(.001, 1./self.target_fps - (time.monotonic()-t0)))
@@ -305,6 +361,8 @@ class WindowCapture:
             self._problem("抓屏异常，点击继续重试", exc)
         finally:
             self.running = self._active = False
+            if feed:
+                feed.close()
             for backend in (dx, fallback):
                 if backend is not None:
                     backend.close()
@@ -365,7 +423,7 @@ class WindowCapture:
                 if self._tickets.get(key) is ticket:
                     self._results[key] = (ticket, callback, result, error)
             return
-        epoch, raw = data
+        epoch, raw, grabbed = data
         if not self._active or epoch != self._epoch:
             return
         vm = self.vm
@@ -390,6 +448,7 @@ class WindowCapture:
             self.last_error = ""
         with self._lock:
             if self._active and epoch == self._epoch:
+                self.latency_ms = (time.monotonic()-grabbed)*1000
                 self._publish(raw, result)
 
     def _publish(self, raw, result):

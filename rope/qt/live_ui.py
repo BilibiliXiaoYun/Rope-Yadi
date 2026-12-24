@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QFrame, QLabel, QHBoxLayout, QPushButton, QSizePol
 from rope.qt.bus import bus
 from rope.qt.widgets.capture_viewfinder import CaptureViewfinder
 from rope.qt.window_capture import WindowCapture
+from rope.qt.yadi_studio import RegionOverlay, Monitor, button
+from PySide6.QtWidgets import QApplication
 
 
 class LivePanel:
@@ -15,6 +17,11 @@ class LivePanel:
         self.win = window
         self.active = False
         self.raw = None
+        self.target = None
+        self.overlays = []
+        self.monitor = None
+        self._result = None
+        self.comparing = False
         self.notice = ""
         self.notice_until = 0.
         window._capture_vf = window._capture_worker = None
@@ -35,9 +42,17 @@ class LivePanel:
         self.lock_button = QPushButton("锁定蓝框")
         self.lock_button.setCheckable(True)
         self.lock_button.toggled.connect(self.lock)
-        self.home_button = QPushButton("找回蓝框")
+        self.home_button = QPushButton("居中")
+        self.home_button.setToolTip("将取景框找回到主窗口所在屏幕")
         self.home_button.clicked.connect(self.recenter)
-        for btn in (self.pause_button, self.lock_button, self.home_button):
+        self.draw_button = button("框选", "plain", "拖动鼠标选择新的区域", self.draw)
+        self.monitor_button = button("独立预览", "plain", "独立输出窗口。F11 切换全屏，Esc 关闭", self.popout)
+        self.compare_button = QPushButton("按住对比")
+        self.compare_button.setToolTip("按住查看同一帧原画，松开恢复。")
+        self.compare_button.pressed.connect(lambda:self.compare(True))
+        self.compare_button.released.connect(lambda:self.compare(False))
+        for btn in (self.pause_button, self.draw_button, self.lock_button, self.home_button,
+                    self.compare_button, self.monitor_button):
             btn.setCursor(Qt.PointingHandCursor)
             line.addWidget(btn)
         bar.setToolTip("拖动蓝框边缘移动，拖右下角调整大小。锁定后可直接操作框下的播放器。\n"
@@ -53,6 +68,67 @@ class LivePanel:
         self.notice = text
         self.notice_until = time.monotonic() + duration
         self.status.setText(text)
+        self.status.setToolTip(text)
+
+    def select(self, target):
+        w = self.win
+        if self.active and self.target == target:
+            if target is None:
+                self.draw()
+            return
+        self.target = target
+        w._center_pane.preview_mode.set("Capture", request_frame=False)
+        self.switch("Capture")
+
+    def draw(self):
+        if self.overlays or not self.active or self.target:
+            return
+        self.resume_draw = bool(self.worker and self.worker.is_active())
+        if self.worker:
+            self.worker.pause()
+        self.win._capture_vf.hide()
+        self.overlays = [RegionOverlay(s,self.finish_draw) for s in QApplication.screens()]
+        for overlay in self.overlays:
+            overlay.show()
+        if self.overlays:
+            self.overlays[0].activateWindow()
+
+    def finish_draw(self, rect):
+        if not self.overlays:
+            return
+        old, self.overlays = self.overlays, []
+        for o in old:
+            o.hide()
+            o.deleteLater()
+        if not self.active or not self.win._capture_vf:
+            return
+        vf = self.win._capture_vf
+        if rect is not None:
+            self.lock_button.setChecked(False)
+            vf.setGeometry(rect.adjusted(-4,-4,4,4))
+        vf.show()
+        if self.worker and (self.resume_draw or rect is not None):
+            self.worker.resume()
+            self.pause_button.setText("暂停捕获")
+        self.notice_until = 0
+
+    def popout(self):
+        if self.monitor is None:
+            self.monitor = Monitor()
+        self.monitor.display(self._result)
+        self.monitor.show()
+        self.monitor.raise_()
+        self.tell("独立预览已打开，请放在选区外")
+
+    def current_frame(self):
+        if not self.active or not self.worker or self.worker.source_error:
+            return None
+        return self.raw if self.comparing else self._result
+
+    def compare(self, raw):
+        self.comparing = raw
+        if self.raw is not None:
+            self.win._center_pane.preview.set_frame(self.raw if raw else self._result,False)
 
     def switch(self, mode):
         w = self.win
@@ -75,7 +151,13 @@ class LivePanel:
             if vm is not None and hasattr(vm, "_scrub_cond"):
                 with vm._scrub_cond:
                     vm._scrub_queue.clear()
+        if self.active and mode != "Capture":
+            # A local refresh may be synchronous. Remove all live targets first.
+            w._on_clear_faces(refresh=False)
+        changed = not self.active or (self.worker and self.worker.target != self.target)
         self.active = mode == "Capture"
+        if not self.active:
+            self.target = None
         w._control["PreviewModeTextSel"] = mode
         bus.control_changed.emit(dict(w._control))
         self.bar.setVisible(self.active)
@@ -94,11 +176,24 @@ class LivePanel:
             if key in w._buttons:
                 w._buttons[key].setEnabled(not self.active)
         if self.active:
+            w._local_ready = False
+            cp.canvas.setCurrentWidget(cp.preview)
+            if changed:
+                self.raw = self._result = None
+                if self.monitor:
+                    self.monitor.display(None)
+                if self.worker:
+                    self.worker.pause(cancel=True)
+                w._on_clear_faces()
+                w._center_pane.preview.set_frame(np.zeros((16,16,3),np.uint8),False)
             self.open()
-            w._tooltip_label.setText("框住外部播放器，点「查找人脸」，选目标脸后再选左下方的素材脸。")
+            label = self.target.title[:30] if self.target else "区域捕获"
+            w._tooltip_label.setText(label+"   ·   查找人脸 → 选目标 → 点素材脸 → 开启换脸")
         else:
             self.exit()
-            w._tooltip_label.setText("视频模式")
+            w._tooltip_label.setText("本地媒体  ·  在左侧选择图片或视频")
+        if hasattr(w,"studio"):
+            w.studio.refresh()
 
     def open(self):
         w = self.win
@@ -106,24 +201,32 @@ class LivePanel:
             w._capture_vf = CaptureViewfinder(border_px=4, always_on_top=True)
             w._capture_vf.closed.connect(self.closed)
         vf = w._capture_vf
-        vf.show()
-        vf.raise_()
+        for btn in (self.lock_button,self.home_button,self.draw_button):
+            btn.setVisible(self.target is None)
+        if self.target is None:
+            vf.show()
+            vf.raise_()
+        else:
+            vf.hide()
         vm = getattr(getattr(w, "_coordinator", None), "vm", None)
         if vm is not None:
             if self.worker is None:
                 w._capture_worker = WindowCapture(vf, vm, lambda: dict(w._params_pane.values))
-                self.worker.start()
-            else:
-                self.worker.resume()
+            self.worker.set_target(self.target)
+            self.worker.resume()
             self.timer.start()
             self.pause_button.setText("暂停捕获")
-            self.tell("拖蓝框边缘移动，右下角调大小", 2.5)
+            self.tell(("正在读取  "+self.target.title) if self.target else "拖蓝框边缘移动，右下角调大小", 2.5)
         return vf
 
     def exit(self, closing=False):
         self.timer.stop()
-        self.raw = None
+        self.raw = self._result = None
+        self.comparing = False
         self.active = False
+        self.finish_draw(None)
+        if self.monitor:
+            self.monitor.close()
         if self.worker:
             self.worker.pause(cancel=True)
             if closing:
@@ -132,7 +235,10 @@ class LivePanel:
         if self.win._capture_vf is not None:
             self.win._capture_vf.hide()
         if not closing:
-            self.win._refresh_current_frame()
+            if getattr(self.win,"_current_media_path",None):
+                self.win._refresh_current_frame()
+            else:
+                self.win.show_splash()
 
     def closed(self):
         if self.worker:
@@ -182,7 +288,21 @@ class LivePanel:
         frame = worker.poll()
         if frame is not None:
             self.raw, rgb = frame
-            self.win._center_pane.preview.set_frame(rgb, False)
+            self._result = rgb
+            if not self.comparing:
+                self.win._center_pane.preview.set_frame(rgb, False)
+            if self.monitor is not None and self.monitor.isVisible():
+                self.monitor.display(rgb)
+        if worker.source_error and worker.is_active():
+            if self.raw is not None:
+                self.raw = self._result = None
+                self.win._center_pane.preview.set_frame(np.zeros((16,16,3),np.uint8), False)
+                if self.monitor:
+                    self.monitor.display(None)
+            self.status.setText(worker.source_error)
+            self.status.setToolTip(worker.source_error)
+            self.notice_until = 0.
+            return
         action, seconds = worker.waiting()
         if seconds >= 1.2:
             msg = f"{action} · {int(seconds)} 秒"
@@ -204,14 +324,14 @@ class LivePanel:
             width, height = worker.last_frame_size
             selected = sum(bool(f.get("SourceFaceAssignments")) for f in self.win._found_faces)
             mode = f"已指定 {selected} 人" if self.win._control.get("SwapFacesButton") else "原画"
-            msg = f"{width} × {height}    {worker.measured_fps:.0f} 帧/秒    {mode}"
+            msg = f"{width}×{height}   {worker.measured_fps:.0f} FPS   {worker.latency_ms:.0f} ms   {mode}"
         if self.status.text() != msg:
             self.status.setText(msg)
-            self.status.setToolTip(msg)
+            self.status.setToolTip(msg+f"\n处理耗时含取景与排队，繁忙时已跳过 {worker.dropped} 帧")
 
     def find(self):
-        if self.raw is None or not self.worker:
-            self.tell("请先把蓝框移到清晰的人脸画面")
+        if self.raw is None or not self.worker or self.worker.source_error:
+            self.tell("请先恢复窗口并等待清晰画面" if self.target else "请先把蓝框移到清晰的人脸画面")
             return
         raw = self.raw
         models = self.win._get_models()

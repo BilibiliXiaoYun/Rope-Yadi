@@ -47,7 +47,9 @@ from rope.qt.widgets.text_selection import TextSelection
 
 # Section layout mirroring the Tk parameters column ordering. Order
 # matters — the original GUI's vertical layout is reproduced top-to-bottom.
+from rope.yadi.profiles import KEYS
 SECTIONS: list[tuple[str, list[str]]] = [
+    ("真实感引擎", KEYS),
     ("Similarity", ["ThresholdSlider"]),
     ("Swapper", [
         "MergeTextSel", "SwapperTypeTextSel",
@@ -92,6 +94,7 @@ SECTIONS: list[tuple[str, list[str]]] = [
 SETTINGS_SECTIONS: list[tuple[str, list[str]]] = [
     ("Threading", ["ThreadsSlider", "ModelSessionsTextSel"]),
     ("Detection", ["DetectTypeTextSel", "DetectInputSizeTextSel", "DetectScoreSlider"]),
+    ("视频解码", ["YadiSafeDecodeSwitch"]),
     ("Recording", ["RecordTypeTextSel", "VideoQualSlider"]),
     # Live screen-capture knobs. CaptureFPSSlider is read each capture
     # tick by WindowCapture via the params-pane value mirror; the swap

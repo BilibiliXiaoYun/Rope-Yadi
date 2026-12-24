@@ -5,6 +5,7 @@ class Bus(QObject):
     # GUI -> VideoManager
     load_target_video = Signal(str)
     load_target_image = Signal(str)
+    media_failed = Signal(str)
     get_requested_image = Signal()
     play_video = Signal(str)
     get_requested_video_frame = Signal(int)

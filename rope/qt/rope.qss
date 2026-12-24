@@ -1,28 +1,28 @@
 /* Rope-Pearl Qt stylesheet — dark 3-tier palette ported from rope/Styles.py.
-   Tier 1 (#17181A) = outer chrome (top bar, bottom bar)
-   Tier 2 (#212126) = mid-level frames, timeline canvas
-   Tier 3 (#28282E) = inner panels (lists, params, info labels)
+   Tier 1 (#10111a) = outer chrome (top bar, bottom bar)
+   Tier 2 (#191b25) = mid-level frames, timeline canvas
+   Tier 3 (#22232e) = inner panels (lists, params, info labels)
 */
 
 QWidget {
     color: #D0D0D0;
     font: 9pt "Microsoft YaHei UI";
-    background-color: #17181A;
+    background-color: #10111a;
 }
 
-QFrame[panelTier="1"] { background-color: #17181A; }
-QFrame[panelTier="2"] { background-color: #212126; }
-QFrame[panelTier="3"] { background-color: #28282E; }
+QFrame[panelTier="1"] { background-color: #10111a; }
+QFrame[panelTier="2"] { background-color: #191b25; }
+QFrame[panelTier="3"] { background-color: #22232e; }
 
 QLabel { background: transparent; color: #D0D0D0; }
 QLabel[role="info"] {
-    background-color: #28282E;
+    background-color: #22232e;
     color: #FFFFFF;
     padding: 5px;
 }
 
 QPushButton {
-    background-color: #28282E;
+    background-color: #22232e;
     color: #FFFFFF;
     border: 0;
     padding: 4px 10px;
@@ -31,21 +31,21 @@ QPushButton {
 QPushButton:hover  { color: #B1B1B2; }
 QPushButton:disabled { color: #828282; }
 QPushButton:checked,
-QPushButton[state="on"]  { color: #E5B854; background-color: #313137; }
+QPushButton[state="on"]  { color: #aaa1ff; background-color: #313137; }
 QPushButton[state="error"] { color: lightgoldenrodyellow; }
-QPushButton[role="media"]:checked { background-color: #d10303; }
+QPushButton[role="media"]:checked { background-color: #44c8b0; }
 
 QLineEdit {
     background-color: #1F1F1F;
     color: #FFFFFF;
-    border: 1px solid #17181A;
+    border: 1px solid #10111a;
     padding: 2px 4px;
     selection-background-color: #404040;
-    selection-color: #E5B854;
+    selection-color: #aaa1ff;
 }
 
 QScrollBar:vertical {
-    background-color: #212126;
+    background-color: #191b25;
     width: 14px;
     margin: 0;
 }
@@ -60,7 +60,7 @@ QScrollBar::add-page:vertical,
 QScrollBar::sub-page:vertical { background: none; }
 
 QScrollBar:horizontal {
-    background-color: #212126;
+    background-color: #191b25;
     height: 14px;
     margin: 0;
 }
@@ -81,7 +81,7 @@ QTabWidget::pane {
 }
 QTabWidget::tab-bar { left: 0; }
 
-QSplitter::handle { background-color: #17181A; }
+QSplitter::handle { background-color: #10111a; }
 QSplitter::handle:horizontal { width: 3px; }
 QSplitter::handle:vertical { height: 3px; }
 
@@ -92,25 +92,25 @@ QProgressBar {
     color: #FFFFFF;
 }
 QProgressBar::chunk { background-color: #B1B1B2; }
-QProgressBar[overLimit="true"]::chunk { background-color: #D10303; }
+QProgressBar[overLimit="true"]::chunk { background-color: #cc546a; }
 
 QToolTip {
-    background-color: #28282E;
+    background-color: #22232e;
     color: #FFFFFF;
     border: 1px solid #090909;
     padding: 4px;
 }
 
 QTabBar::tab {
-    background-color: #212126;
+    background-color: #191b25;
     color: #bcbec7;
     padding: 6px 18px;
     border-bottom: 2px solid transparent;
 }
 QTabBar::tab:selected {
     background-color: #303036;
-    color: #f1c374;
-    border-bottom: 2px solid #e5b854;
+    color: #c9c4ff;
+    border-bottom: 2px solid #8e7fff;
 }
 QTabBar::tab:hover { background-color: #39393e; }
 QToolTip {
@@ -120,3 +120,30 @@ QToolTip {
     border: 1px solid #53545a;
     font: 9pt "Microsoft YaHei UI";
 }
+
+QFrame#studio {background:#161721; border-bottom:1px solid #313344;}
+QLabel#wordmark {font:700 20px "Segoe UI"; color:#f2f1ff; padding-left:4px;}
+QLabel#summary {color:#a9aabc; font:12px "Segoe UI";}
+QPushButton {border-radius:4px;color:#e0e0ec;font:9pt "Microsoft YaHei UI";}
+QPushButton:hover {background:#35364a;color:white;}
+QPushButton[kind="mode"], QPushButton[kind="preset"], QPushButton[kind="plain"] {
+    background:#242533; border:1px solid #323343; border-radius:6px; font:9pt "Microsoft YaHei UI";
+    padding:6px 13px;color:#c3c4d8;}
+QPushButton[kind="mode"]:hover, QPushButton[kind="preset"]:hover, QPushButton[kind="plain"]:hover {
+    background:#33354b;color:#ffffff;}
+QPushButton[kind="mode"]:checked {color:#e2dfff; background:#353154; border-color:#615a98;}
+QPushButton[kind="preset"]:checked {color:#fff; background:#6252cf; border-color:#7968e4;}
+QPushButton[kind="plain"]:disabled {color:#69697e; background:#1e202c;border-color:#262837;}
+QPushButton[kind="primary"] {background:#7364e5;color:white;font:600 10pt "Microsoft YaHei UI";border-radius:7px;padding:9px 16px;}
+QPushButton[kind="primary"]:hover {background:#8072ed;}
+QMenu {color:#eaeafa;background:#232431; padding:6px;border:1px solid #43465c;}
+QMenu::item {padding:7px 16px;}
+QMenu::item:selected {background:#49436d;}
+QMenu::separator {height:1px;background:#3e4154;margin:4px;}
+QSlider::groove:horizontal {background:#11121a;height:5px;border-radius:2px;}
+QSlider::sub-page:horizontal {background:#8473ed;border-radius:2px;}
+QSlider::handle:horizontal {background:#ddd8ff;border-radius:6px;width:12px;margin:-4px 0;}
+QProgressBar::chunk {background:#514b84;}
+QTabBar::tab {font:600 10pt "Microsoft YaHei UI";padding:8px 16px;}
+QListWidget {background:#171823;border:0;}
+QListWidget::item:selected {background:#3c3662;color:#f6f5ff;}

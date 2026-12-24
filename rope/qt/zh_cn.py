@@ -1,6 +1,7 @@
 """Simplified Chinese display strings only. Keep enum values and settings keys intact."""
 _STRINGS = """
-Start Rope|启动 Rope
+Start Rope|启动 Rope Yadi
+Compatible video decoding|兼容解码|使用 CPU 解码视频，避免部分显卡解码组件导致的闪退。下次打开视频时生效，关闭后优先尝试显卡解码。
 Output Folder|输出文件夹
 Embedding File|人脸特征文件
 Clear VRAM|释放显存|卸载当前模型，下一次使用时重新加载。
@@ -139,8 +140,10 @@ def zh_mode(mode):
 
 def localize_parameters(params):
     from dataclasses import replace
+    from rope.yadi.profiles import ENGINE
+    yadi_info = {k:info for k,_,_,info in ENGINE}
     for p in params:
-        tip = INFO.get(p.label, p.label)
+        tip = yadi_info.get(p.name, INFO.get(p.label, p.label))
         if p.name == "HighFidelityModeTextSel":
             tip = "缓存模式复用校正结果，逐帧计算会增加显卡负载。"
         _info[p.name] = tip

@@ -46,6 +46,7 @@ from rope.qt.settings import Settings, shorten_path
 from rope.qt.widgets.button import IconButton
 from rope.qt.widgets.capture_viewfinder import CaptureViewfinder
 from rope.qt.live_ui import LivePanel
+from rope.qt.yadi_studio import Studio, app_icon
 from rope.qt.widgets.embedding_merge_dialog import (
     EmbeddingMergeDialog,
     FaceEntry,
@@ -64,28 +65,6 @@ def _tier_frame(tier: int) -> QFrame:
     return f
 
 
-def _bronze_circle_icon(size: int = 256) -> QIcon:
-    """A solid bronze-colored circle, used as the window/taskbar icon.
-    Drawn antialiased at a large size and let Qt downscale for crisp
-    small renders."""
-    pix = QPixmap(size, size)
-    pix.fill(Qt.transparent)
-    painter = QPainter(pix)
-    painter.setRenderHint(QPainter.Antialiasing, True)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor("#CD7F32"))  # bronze
-    m = max(1, size // 12)  # small inset so the circle isn't edge-clipped
-    painter.drawEllipse(m, m, size - 2 * m, size - 2 * m)
-    painter.end()
-    return QIcon(pix)
-
-
-# _BuildTRTSignals / _BuildTRTWorker — removed 2026-05-21. The four main
-# pipeline models (inswapper_128, inswapper_512, retinaface, arcface) all
-# route through ORT TensorrtExecutionProvider now, which builds and caches
-# its own engines internally on first run.
-
-
 def _cosine_similarity_pct(v1: np.ndarray, v2: np.ndarray) -> float:
     # Matches VideoManager.findCosineDistance: returns 0..100 where
     # 100 = identical, 50 = orthogonal. Direct comparand for ThresholdSlider.
@@ -99,11 +78,19 @@ def _cosine_similarity_pct(v1: np.ndarray, v2: np.ndarray) -> float:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Rope Bronze · 中文版")
-        self.setWindowIcon(_bronze_circle_icon())
+        self.setWindowTitle("Rope Yadi  ·  0.1")
+        self.setWindowIcon(app_icon())
 
         self.settings = Settings.load()
         w, h, x, y = self.settings.dock_win_geom
+        screen = self.screen().availableGeometry()
+        if not any(s.availableGeometry().contains(int(x)+50,int(y)+20)
+                   for s in self.screen().virtualSiblings()):
+            x,y=screen.x()+16,screen.y()+35
+        if screen.contains(int(x)+50,int(y)+20):
+            w,h=min(w,screen.width()-20),min(h,screen.height()-53)
+            x=min(x,screen.right()-w-8)
+            y=min(y,screen.bottom()-h-8)
         self.setGeometry(int(x), int(y), int(w), int(h))
 
         # Per-widget registries (mirrors self.widget / self.static_widget in Tk).
@@ -164,6 +151,8 @@ class MainWindow(QMainWindow):
         self._build_middle(root)
         self._build_bottom_bar(root)
         self.live = LivePanel(self)
+        self.studio = Studio(self)
+        root.insertWidget(0, self.studio)
 
         # Pull refs to the Settings-tab "Actions" group buttons into
         # self._buttons so the existing enable/disable code (which
@@ -435,6 +424,7 @@ class MainWindow(QMainWindow):
         cp = self._center_pane
         cp.frame_requested.connect(bus.get_requested_video_frame)
         bus.frame_ready.connect(self._video_frame)
+        bus.media_failed.connect(self._on_media_failed)
         # Drive the timeline playhead + entry field from VM-delivered
         # frame numbers. timeline.set() is the position-only API: it
         # updates the visual without re-emitting frame_requested, so no
@@ -478,6 +468,9 @@ class MainWindow(QMainWindow):
         if self.live.active:
             self.live.pause_or_resume()
             return
+        if not getattr(self, "_local_ready", False) or getattr(self, "_local_image", False):
+            self._tooltip_label.setText("请先打开本地视频")
+            return
         # The preview canvas is wired to this handler too, so clicking the
         # output window during a recording routes here and stops it.
         if self._is_recording:
@@ -507,6 +500,9 @@ class MainWindow(QMainWindow):
     def _on_record_pressed(self) -> None:
         if self.live.active:
             self.live.tell("屏幕捕获仅支持预览，请切回视频模式录制")
+            return
+        if not getattr(self, "_local_ready", False) or getattr(self, "_local_image", False):
+            self._tooltip_label.setText("请先打开本地视频")
             return
         if self._is_recording:
             # Actively recording → stop and finalize (same as Play here).
@@ -607,7 +603,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object, bool)
     def _video_frame(self, frame, requested):
-        if not self.live.active:
+        if not self.live.active and getattr(self, "_current_media_path", None):
+            self._local_ready = True
+            self._center_pane.canvas.setCurrentWidget(self._center_pane.preview)
             self._center_pane.preview.set_frame(frame, requested)
 
     def _on_preview_mode_changed(self, mode: str) -> None:
@@ -686,6 +684,9 @@ class MainWindow(QMainWindow):
     def _on_find_faces(self) -> None:
         if self.live.active:
             self.live.find()
+            return
+        if not getattr(self, "_local_ready", False):
+            self._tooltip_label.setText("请先打开本地媒体")
             return
         # Run detect+recognize on the currently displayed preview frame
         # and append any *new* faces — existing entries are preserved
@@ -769,7 +770,7 @@ class MainWindow(QMainWindow):
                 f"共 {len(self._found_faces)} 张。"
             )
 
-    def _on_clear_faces(self) -> None:
+    def _on_clear_faces(self, *, refresh=True) -> None:
         self._faces_panel.set_selected_paths([])
         self._selected_source_paths = []
         if getattr(getattr(self,"live",None),"active",False) and self.live.worker:
@@ -790,7 +791,8 @@ class MainWindow(QMainWindow):
                 vm.found_faces = []
             except Exception:
                 pass
-        self._refresh_current_frame()
+        if refresh:
+            self._refresh_current_frame()
         self._tooltip_label.setText("已清空目标脸")
 
     def _refresh_found_faces_gallery(self) -> None:
@@ -858,6 +860,7 @@ class MainWindow(QMainWindow):
             return
         slot = self._found_faces[index]
         slot["AssignedEmbedding"] = np.asarray(embedding, dtype=np.float32)
+        slot.pop("_yadi_light", None)
         slot["HFCorrectionGap"] = None
         slot["HFCorrectionGapSamples"] = 0
         slot["HFRefinePending"] = False
@@ -1013,22 +1016,38 @@ class MainWindow(QMainWindow):
         self._faces_panel.set_folder(path)
         self._tooltip_label.setText(f"已载入 {self._faces_panel.list.count()} 张素材脸")
 
+    @Slot(str)
+    def _on_media_failed(self, path):
+        if path != getattr(self, "_current_media_path", None) or self.live.active:
+            return
+        self._current_media_path = None
+        self._local_ready = False
+        self.show_splash()
+        self._tooltip_label.setText(f"读取失败，请检查文件或格式  ·  {os.path.basename(path)}")
+
     def _on_target_media_clicked(self, path: str) -> None:
+        if self._is_recording:
+            self._tooltip_label.setText("请先结束录制")
+            return
+        if self._is_playing:
+            bus.play_video.emit("stop_from_gui")
+        self._is_playing = self._record_armed = False
+        self._center_pane.set_play_state(False)
+        self._center_pane.set_record_state(False)
+        # Drop the previous pairing before sending any reload/seek requests.
+        self._local_ready = False
+        self._current_media_path = None
         if self.live.active:
             self._exit_capture_mode()
-        suffix = path.lower().rsplit(".", 1)[-1] if "." in path else ""
-        if suffix in {"jpg", "jpeg", "png", "bmp", "webp"}:
+        self._on_clear_faces(refresh=False)
+        self._center_pane.timeline.set(0)
+        self._current_media_path = path
+        self._tooltip_label.setText(f"正在打开 {path}")
+        self._local_image = path.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp"))
+        if self._local_image:
             bus.load_target_image.emit(path)
         else:
             bus.load_target_video.emit(path)
-        # Track for Save Image's default filename derivation.
-        self._current_media_path = path
-        # Reset stale state: new media means the old playhead position
-        # and the old face detections no longer make sense. Found faces
-        # also propagate the empty list to VM via _on_clear_faces.
-        self._center_pane.timeline.set(0)
-        self._on_clear_faces()
-        self._tooltip_label.setText(f"正在打开 {path}")
 
     def _on_source_face_selection_changed(self, paths: list) -> None:
         """Driven by the source-faces list's native selection model.
@@ -1220,7 +1239,10 @@ class MainWindow(QMainWindow):
         cv2.imwrite as PNG. Surfaces failure via the bottom-bar tooltip
         rather than a modal so it doesn't interrupt a recording flow.
         """
-        rgb = self._center_pane.preview.last_frame_rgb()
+        if self.live.active:
+            rgb = self.live.current_frame()
+        else:
+            rgb = self._center_pane.preview.last_frame_rgb() if getattr(self, "_local_ready", False) else None
         if rgb is None:
             self._tooltip_label.setText("当前没有可保存的画面")
             return
@@ -1228,13 +1250,17 @@ class MainWindow(QMainWindow):
         if not folder or not os.path.isdir(folder):
             self._tooltip_label.setText("请先设置有效的输出文件夹")
             return
-        media = getattr(self, "_current_media_path", None)
+        media = None if self.live.active else getattr(self, "_current_media_path", None)
         base = os.path.splitext(os.path.basename(media))[0] if media else "rope"
-        stamp = str(int(time.time()))
+        stamp = str(time.time_ns())
         filename = os.path.join(folder, f"{base}_{stamp}.png")
         try:
-            cv2.imwrite(filename, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-        except cv2.error as exc:
+            ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+            if not ok:
+                raise OSError("PNG 编码失败")
+            with open(filename, "xb") as out:
+                out.write(png)
+        except (cv2.error, OSError) as exc:
             self._tooltip_label.setText(f"保存失败，{exc}")
             return
         self._tooltip_label.setText(f"已保存到 {filename}")
@@ -1416,11 +1442,15 @@ class MainWindow(QMainWindow):
     # ----- Parameter round-trip ---------------------------------------------------
 
     def _load_saved_parameters(self) -> None:
+        from rope.yadi.profiles import PROFILES
         values = load_params(SAVED_PARAMETERS_JSON)
-        if values:
-            self._params_pane.apply_values(values, emit=True)
+        self._params_pane.apply_values({**PROFILES["实时"], **values}, emit=True)
 
     def _on_params_changed(self, snapshot: dict) -> None:
+        if hasattr(self,"studio"):
+            self.studio.refresh()
+            if self.live.active and self.live.worker:
+                self.live.worker.invalidate()
         if getattr(getattr(self, "live", None), "worker", None):
             self.live.worker.target_fps = min(60, max(10, float(snapshot.get("CaptureFPSSlider", 30))))
         bus.parameters_changed.emit(snapshot)
@@ -1453,8 +1483,6 @@ class MainWindow(QMainWindow):
         self.settings.save()
 
     def _refresh_current_frame(self) -> None:
-        if getattr(getattr(self,"live",None),"active",False):
-            return
         """Re-request the timeline's current frame from VideoManager so
         the preview reflects any state change (parameters, source-face
         assignments, control toggles).
@@ -1465,32 +1493,14 @@ class MainWindow(QMainWindow):
         coalesced to the latest. So we can call this freely from any
         change handler without queuing up decode work.
         """
-        if self._is_playing or self._is_recording:
+        if (self._is_playing or self._is_recording or getattr(getattr(self, "live", None), "active", False)
+                or not getattr(self, "_current_media_path", None)):
             return
         frame = self._center_pane.timeline.get()
         bus.get_requested_video_frame.emit(frame)
 
-    def show_splash(self) -> None:
-        """Stage the startup splash image into the preview.
-
-        Shown at launch and left in place until the first real frame
-        (media scrub / playback) replaces it via bus.frame_ready. The
-        preview is a QOpenGLWidget, so the staged frame simply waits in
-        the pending buffer until the first paintGL after the window is
-        shown. Best-effort: a missing or unreadable splash.png is
-        silently skipped so it can never block launch.
-        """
-        try:
-            splash_path = Path(__file__).resolve().parents[1] / "media" / "splash.png"
-            if not splash_path.is_file():
-                return
-            bgr = cv2.imread(str(splash_path), cv2.IMREAD_COLOR)
-            if bgr is None:
-                return
-            rgb = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-            self._center_pane.preview.set_frame(rgb)
-        except Exception as exc:  # never let a decorative splash break startup
-            print(f"[main_window] splash display skipped: {exc}")
+    def show_splash(self):
+        self._center_pane.canvas.setCurrentWidget(self._center_pane.welcome)
 
     def _on_params_io(self, action: str) -> None:
         if action == "save":

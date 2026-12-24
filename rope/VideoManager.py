@@ -758,11 +758,14 @@ class VideoManager():
             self.capture = []
 
         self.video_file = file
+        self.is_image_loaded = self.is_video_loaded = self.play = False
         try:
-            self.player = MediaPlayer(file)
+            # Vendor decoding DLLs can crash the process before a Python exception.
+            options = self.parameters if isinstance(self.parameters, dict) else {}
+            self.player = MediaPlayer(file, prefer_gpu_decode=not options.get("YadiSafeDecodeSwitch", True))
         except Exception as e:
             print("Cannot open file: ", file, '(', e, ')')
-            self.is_video_loaded = False
+            bus.media_failed.emit(file)
             return
 
         self.fps = self.player.fps
@@ -788,6 +791,10 @@ class VideoManager():
             self._publish_frame(image, False, True)
         except Exception as e:
             print('First-frame preview failed for', file, '(', e, ')')
+            self.is_video_loaded = False
+            self.player.close()
+            self.player = None
+            bus.media_failed.emit(file)
     
     def load_target_image(self, file):
         # Switching to image mode: tear down any video player so its
@@ -803,11 +810,22 @@ class VideoManager():
         self.frame_q = []
         self.r_frame_q = []
         self.found_faces = []
-        self.image = cv2.imread(file) # BGR
-        self.image = cv2.cvtColor(self.image, cv2.COLOR_BGR2RGB) # RGB
-        self._publish_frame(self.image, False, False)
-
+        self.image = None
+        self.is_image_loaded = False
+        try:
+            # Windows OpenCV builds differ in how they decode non-ASCII paths.
+            with open(file, "rb") as stream:
+                bgr = cv2.imdecode(np.frombuffer(stream.read(), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if bgr is None:
+                raise ValueError("Invalid image")
+            self.image = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        except (OSError, ValueError, cv2.error) as exc:
+            print("Cannot open image:", file, exc)
+            bus.media_failed.emit(file)
+            return
         self.is_image_loaded = True
+        bus.slider_length_changed.emit(0)
+        self._publish_frame(self.image, False, False)
         self.detected_orient_angle = None
         self.orient_fine_angle = 0.0
         self.orient_miss_streak = 0
@@ -1341,22 +1359,14 @@ class VideoManager():
         img_x = img.size()[2]
         img_y = img.size()[1]
         
-        if img_x<512 and img_y<512:
-            # if x is smaller, set x to 512
-            if img_x <= img_y:
-                tscale = v2.Resize((int(512*img_y/img_x), 512), antialias=False)
-            else:
-                tscale = v2.Resize((512, int(512*img_x/img_y)), antialias=False)
-
-            img = tscale(img)
-            
-        elif img_x<512:
-            tscale = v2.Resize((int(512*img_y/img_x), 512), antialias=False)
-            img = tscale(img)
-        
-        elif img_y<512:
-            tscale = v2.Resize((512, int(512*img_x/img_y)), antialias=False)
-            img = tscale(img)    
+        # A very thin live selection must not expand to a huge CUDA canvas.
+        # Maintain the aspect ratio, with a ceiling only on extra enlargement.
+        if min(img_x, img_y) < 512:
+            factor = 512.0 / min(img_x, img_y)
+            if control.get("PreviewModeTextSel") == "Capture":
+                factor = min(factor, max(1., 4096. / max(img_x, img_y)))
+            if factor > 1:
+                img = v2.Resize((round(img_y*factor), round(img_x*factor)), antialias=False)(img)
 
         # Decide how much to rotate the frame before detection.
         # Auto mode (OrientAutoSwitch) probes 4 orientations on first frame
@@ -1432,7 +1442,7 @@ class VideoManager():
                 best_sim = -float('inf')
                 best_slot = None
                 for found_face in slots:
-                    if not found_face.get("SourceFaceAssignments"):
+                    if not live and not found_face.get("SourceFaceAssignments"):
                         continue  # target-only slot, no source assigned yet
                     emb = found_face.get("Embedding")
                     if emb is None:
@@ -1446,7 +1456,7 @@ class VideoManager():
                     if sim >= threshold and sim > best_sim:
                         best_sim = sim
                         best_slot = found_face
-                if best_slot is not None:
+                if best_slot is not None and best_slot.get("SourceFaceAssignments"):
                     s_e = best_slot["AssignedEmbedding"]
                     if s_e is None:
                         continue
@@ -1888,6 +1898,15 @@ class VideoManager():
             swap_mask = torch.mul(swap_mask, border_mask)
             # swap_mask = t512(swap_mask)
             swap_mask = v2.Resize((pipeline_size, pipeline_size))(swap_mask)
+            if parameters.get("YadiEnabledSwitch", False):
+                from rope.yadi.realism import match
+                live = control.get("PreviewModeTextSel") == "Capture"
+                with nvtx_range("yadi_match"):
+                    swap = match(swap, pipeline_input_face, swap_mask, parameters,
+                                 state=slot if live else None,
+                                 epoch=getattr(self, "yadi_epoch", 0),
+                                 center=(float(kps[2,0])/img.shape[2],
+                                         float(kps[2,1])/img.shape[1]))
             swap = torch.mul(swap, swap_mask)
 
         if not control['MaskViewButton']:
