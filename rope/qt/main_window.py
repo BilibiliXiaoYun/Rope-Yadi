@@ -45,7 +45,9 @@ from rope.qt.parameters_migration import load as load_params, save as save_param
 from rope.qt.settings import Settings, shorten_path
 from rope.qt.widgets.button import IconButton
 from rope.qt.widgets.capture_viewfinder import CaptureViewfinder
-from rope.qt.live_ui import LivePanel
+from rope.qt.live_ui import LivePanel, analyze
+from rope.yadi import VERSION
+from rope.yadi.detection import detection_message
 from rope.qt.yadi_studio import Studio, app_icon
 from rope.qt.widgets.embedding_merge_dialog import (
     EmbeddingMergeDialog,
@@ -78,7 +80,7 @@ def _cosine_similarity_pct(v1: np.ndarray, v2: np.ndarray) -> float:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Rope Yadi  ·  0.1")
+        self.setWindowTitle(f"Rope Yadi  ·  {VERSION}")
         self.setWindowIcon(app_icon())
 
         self.settings = Settings.load()
@@ -639,47 +641,8 @@ class MainWindow(QMainWindow):
         return getattr(coord, "models", None) if coord is not None else None
 
     def _detect_and_recognize(self, rgb: np.ndarray, *, max_num: int = 20):
-        """Run detect + recognize on an RGB HxWx3 uint8 numpy frame.
-
-        Returns a list of (embedding (512,), thumbnail (HxWx3 uint8 RGB)).
-        The thumbnail is the 112x112 aligned face crop the recognizer
-        already produced. Empty list if nothing detected or models busy.
-        """
-        models = self._get_models()
-        if models is None:
-            return []
-        try:
-            import torch
-            from torchvision.transforms import v2 as _v2  # noqa: F401  (ensures torchvision present)
-        except ImportError:
-            return []
-
-        detect_mode = str(self._params_pane.values.get("DetectTypeTextSel", "Retinaface"))
-        detect_score = float(self._params_pane.values.get("DetectScoreSlider", 50)) / 100.0
-        detect_input_size = int(self._params_pane.values.get("DetectInputSizeTextSel", 640))
-
-        # Mirror VideoManager.swap_video: HWC uint8 -> CHW CUDA tensor.
-        img_chw = torch.from_numpy(rgb.astype("uint8")).to("cuda").permute(2, 0, 1)
-        try:
-            kpss = models.run_detect(img_chw, detect_mode, max_num=max_num, score=detect_score, input_size=detect_input_size)
-        except Exception as exc:
-            self._tooltip_label.setText(f"人脸检测失败，{exc}")
-            return []
-
-        out = []
-        for kps in kpss:
-            try:
-                emb, cropped = models.run_recognize(img_chw, kps)
-            except Exception as exc:
-                print(f"[main_window] recognize failed: {exc}")
-                continue
-            # cropped is HWC torch tensor at 112x112; emb is numpy (512,).
-            try:
-                thumb = cropped.cpu().numpy().astype(np.uint8)
-            except Exception:
-                thumb = np.zeros((112, 112, 3), dtype=np.uint8)
-            out.append((np.asarray(emb, dtype=np.float32), thumb))
-        return out
+        """Return the same (embedding, thumbnail) pairs as the live worker."""
+        return analyze(self._get_models(), self._params_pane.values, rgb, max_num=max_num)
 
     def _on_find_faces(self) -> None:
         if self.live.active:
@@ -702,7 +665,14 @@ class MainWindow(QMainWindow):
             self._tooltip_label.setText("人脸检测模型未就绪")
             return
 
-        detections = self._detect_and_recognize(rgb)
+        try:
+            detections = self._detect_and_recognize(rgb)
+        except Exception as exc:
+            print(f"[detection] {exc}", flush=True)
+            self._tooltip_label.setText(detection_message(exc))
+            self._tooltip_label.setToolTip(str(exc)[:480])
+            return
+        self._tooltip_label.setToolTip("")
         self._accept_detections(detections)
 
     def _accept_detections(self, detections):
@@ -1064,11 +1034,17 @@ class MainWindow(QMainWindow):
             self.live.sources(paths)
             return
         skipped: list[str] = []
+        error = None
         cache_grew = False
         for path in paths:
             if path in self._source_face_embeddings:
                 continue
-            emb = self._compute_source_embedding(path)
+            try:
+                emb = self._compute_source_embedding(path)
+            except Exception as exc:
+                error = exc
+                print(f"[detection] source: {exc}", flush=True)
+                emb = None
             if emb is None:
                 skipped.append(os.path.basename(path))
                 continue
@@ -1088,7 +1064,10 @@ class MainWindow(QMainWindow):
         usable = [p for p in paths if p in self._source_face_embeddings]
         self._selected_source_paths = usable
 
-        if skipped:
+        if error is not None and not usable:
+            self._tooltip_label.setText(detection_message(error))
+            self._tooltip_label.setToolTip(str(error)[:480])
+        elif skipped:
             self._tooltip_label.setText(
                 f"已选 {len(usable)} 张，"
                 f"未检测到人脸，跳过 {', '.join(skipped[:3])}"
@@ -1125,7 +1104,7 @@ class MainWindow(QMainWindow):
         if models is None:
             return None
         try:
-            bgr = cv2.imread(path)
+            bgr = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
             if bgr is None:
                 return None
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)

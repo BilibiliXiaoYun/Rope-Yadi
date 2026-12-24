@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QLabel, QHBoxLayout, QPushButton, QSizePolicy
 from rope.qt.bus import bus
+from rope.yadi.detection import detection_message
 from rope.qt.widgets.capture_viewfinder import CaptureViewfinder
 from rope.qt.window_capture import WindowCapture
 from rope.qt.yadi_studio import RegionOverlay, Monitor, button
@@ -329,6 +330,12 @@ class LivePanel:
             self.status.setText(msg)
             self.status.setToolTip(msg+f"\n处理耗时含取景与排队，繁忙时已跳过 {worker.dropped} 帧")
 
+    def detection_error(self, error):
+        message = detection_message(error)
+        self.tell(message, 8)
+        self.status.setToolTip(f"{message}\n{str(error)[:480]}")
+        self.win._tooltip_label.setText(message)
+
     def find(self):
         if self.raw is None or not self.worker or self.worker.source_error:
             self.tell("请先恢复窗口并等待清晰画面" if self.target else "请先把蓝框移到清晰的人脸画面")
@@ -341,7 +348,7 @@ class LivePanel:
             return analyze(models, values, raw)
         def done(faces, err):
             if err:
-                self.tell("查找失败，请重试")
+                self.detection_error(err)
             else:
                 self.win._accept_detections(faces)
                 self.tell(f"检测到 {len(faces)} 张脸，列表共 {len(self.win._found_faces)} 个目标" if faces
@@ -364,6 +371,7 @@ class LivePanel:
         self.tell("正在识别素材脸…", 45)
         def run():
             results = {}
+            failure = None
             for path in missing:
                 try:
                     bgr = cv2.imdecode(np.fromfile(os.fspath(path), dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -372,10 +380,16 @@ class LivePanel:
                         if det:
                             results[path] = det[0][0]
                 except Exception as e:
+                    failure = e
                     print("[capture] source failed:", e)
+            if failure is not None and not results and len(missing) == len(paths):
+                raise failure
             return results
         def done(results, err):
-            if err or not any(p in (results or {}) or p in w._source_face_embeddings for p in paths):
+            if err:
+                self.detection_error(err)
+                return
+            if not any(p in (results or {}) or p in w._source_face_embeddings for p in paths):
                 self.tell("素材脸识别失败，请用清晰的完整头像")
                 return
             if not any(f is target for f in w._found_faces):
@@ -400,6 +414,7 @@ def analyze(models, values, rgb, max_num=20):
                              max_num=max_num, score=float(values.get("DetectScoreSlider",50))/100.,
                              input_size=int(values.get("DetectInputSizeTextSel",640)))
     out = []
+    failure = None
     for kps in kpss:
         if not np.isfinite(kps).all():
             continue
@@ -409,5 +424,8 @@ def analyze(models, values, rgb, max_num=20):
             if np.isfinite(emb).all() and np.linalg.norm(emb)>0:
                 out.append((emb,crop.detach().cpu().numpy().astype(np.uint8)))
         except Exception as e:
-            print("[capture] skipped face:", e)
+            failure = e
+            print("[detection] skipped face:", e)
+    if failure is not None and not out:
+        raise failure
     return out

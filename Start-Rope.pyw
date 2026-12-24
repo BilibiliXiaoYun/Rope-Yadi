@@ -49,7 +49,6 @@ def launch():
     def ready():
         for w in qt.topLevelWidgets():
             if isinstance(w, QMainWindow) and w.isVisible():
-                w.setWindowTitle("Rope Yadi  ·  0.1")
                 print("READY", datetime.datetime.now(), w.geometry())
                 splash.close()
                 return

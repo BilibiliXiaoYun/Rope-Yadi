@@ -2,9 +2,11 @@
 
 <img src="rope/media/yadi.png" align="right" width="116" alt="Rope Yadi 黑发与四叶花图标">
 
-Windows 中文人像工作台 · 0.1 · 本地开发分支 `rope-yadi`
+Windows 中文人像工作台 · 0.1.1 · 本地开发分支 `rope-yadi`
 
 基于 [Hillobar/Rope](https://github.com/Hillobar/Rope/tree/bf17d2305b127dde1c55ffe301c4ee0f32ae220b) 的 Qt 版本开发。保留文件处理和人脸配对，增加区域及窗口取景、三档预设和原画匹配。所有处理在本机执行。
+
+0.1.1 修复了 RetinaFace 在 480、416、320 档查找人脸时的输出尺寸错误。实际输出不兼容时，当前检测会话会自动改用 640。
 
 ## 从这里开始
 

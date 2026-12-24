@@ -250,9 +250,6 @@ class Models():
         kpss = []
 
         if detect_mode=='Retinaface':
-            if not self.retinaface_model:
-                self._load_retinaface_model()
-
             kpss = self.detect_retinaface(img, max_num=max_num, score=score, input_size=input_size)
 
         elif detect_mode=='SCRDF':
@@ -1877,10 +1874,16 @@ class Models():
 
 
     def detect_retinaface(self, img, max_num, score, input_size=640):
-        with nvtx_range(f"detect_retinaface[s={input_size}]"):
-            return self._detect_retinaface_inner(img, max_num, score, input_size)
+        from rope.yadi.detection import compatible_detect
+        session = self._get_retinaface_session()
 
-    def _detect_retinaface_inner(self, img, max_num, score, input_size=640):
+        def detect(edge):
+            with nvtx_range(f"detect_retinaface[s={edge}]"):
+                return self._detect_retinaface_inner(img, max_num, score, edge, session)
+
+        return compatible_detect(session, input_size, detect)
+
+    def _detect_retinaface_inner(self, img, max_num, score, input_size, session):
         # Resize image to fit within the input_size. Model is fully
         # convolutional so it accepts any multiple-of-32 edge length;
         # smaller input → linearly less compute → faster detect at the
@@ -1952,67 +1955,12 @@ class Models():
             )
 
         with nvtx_range("rf_ort_run"):
-            # det_10g has 9 outputs — 3 scores, 3 bbox deltas, 3 kps deltas
-            # at strides 8/16/32. The downstream loop consumes them by index.
-            _RF_OUTPUT_ORDER = (
-                '448', '471', '494',  # scores @ stride 8 / 16 / 32
-                '451', '474', '497',  # bbox deltas
-                '454', '477', '500',  # kps deltas
-            )
-
-            # Pre-allocate output buffers on GPU. Shapes are deterministic
-            # from input_size + stride (det_10g has 2 anchors per cell).
-            # Binding them as buffer_ptr lets ORT write directly into our
-            # torch tensors, so the entire post-processing stays on GPU —
-            # no copy_outputs_to_cpu, no host round-trip before NMS.
-            input_height = det_img.shape[2]
-            input_width = det_img.shape[3]
+            from rope.yadi.detection import retina_outputs
+            input_height, input_width = det_img.shape[-2:]
             strides = (8, 16, 32)
-            score_bufs = []
-            bbox_bufs = []
-            kps_bufs = []
-            for s in strides:
-                n_anchors = (input_height // s) * (input_width // s) * 2
-                score_bufs.append(torch.empty((n_anchors, 1), dtype=torch.float32, device='cuda'))
-                bbox_bufs.append(torch.empty((n_anchors, 4), dtype=torch.float32, device='cuda'))
-                kps_bufs.append(torch.empty((n_anchors, 10), dtype=torch.float32, device='cuda'))
-
-            retinaface_session = self._get_retinaface_session()
-            io_binding = retinaface_session.io_binding()
-            io_binding.bind_input(
-                name='input.1', device_type='cuda', device_id=0,
-                element_type=np.float32, shape=det_img.size(),
-                buffer_ptr=det_img.data_ptr(),
+            score_bufs, bbox_bufs, kps_bufs = retina_outputs(
+                session, det_img, self.syncvec if self._should_drain_syncvec() else None
             )
-            for i, name in enumerate(_RF_OUTPUT_ORDER[:3]):
-                buf = score_bufs[i]
-                io_binding.bind_output(
-                    name=name, device_type='cuda', device_id=0,
-                    element_type=np.float32, shape=tuple(buf.shape),
-                    buffer_ptr=buf.data_ptr(),
-                )
-            for i, name in enumerate(_RF_OUTPUT_ORDER[3:6]):
-                buf = bbox_bufs[i]
-                io_binding.bind_output(
-                    name=name, device_type='cuda', device_id=0,
-                    element_type=np.float32, shape=tuple(buf.shape),
-                    buffer_ptr=buf.data_ptr(),
-                )
-            for i, name in enumerate(_RF_OUTPUT_ORDER[6:9]):
-                buf = kps_bufs[i]
-                io_binding.bind_output(
-                    name=name, device_type='cuda', device_id=0,
-                    element_type=np.float32, shape=tuple(buf.shape),
-                    buffer_ptr=buf.data_ptr(),
-                )
-
-            # Conditional torch-stream drain. Skipped when the session was
-            # built with user_compute_stream pointing at the worker's
-            # current torch stream (Per-Thread + worker stream): same
-            # stream means implicit ordering.
-            if self._should_drain_syncvec():
-                self.syncvec.cpu()
-            retinaface_session.run_with_iobinding(io_binding)
 
         with nvtx_range("rf_postprocess"):
             # ===== GPU-side post-processing =====
