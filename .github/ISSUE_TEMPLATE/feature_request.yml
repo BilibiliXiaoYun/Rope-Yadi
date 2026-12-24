@@ -1,0 +1,17 @@
+name: 功能建议 / Feature request
+description: 描述想改进的操作或场景
+title: "[Feature] "
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 想解决什么问题
+      description: 请用文字或模拟素材说明，不要上传私人影像。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望怎样操作，怎样判断改进有效
+    validations:
+      required: true

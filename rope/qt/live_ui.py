@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QFrame, QLabel, QHBoxLayout, QPushButton, QSizePolicy
 from rope.qt.bus import bus
 from rope.yadi.detection import detection_message
+from rope.yadi.all_faces import AllFaces
 from rope.qt.widgets.capture_viewfinder import CaptureViewfinder
 from rope.qt.window_capture import WindowCapture
 from rope.qt.yadi_studio import RegionOverlay, Monitor, button
@@ -37,7 +38,9 @@ class LivePanel:
         self.status.setStyleSheet("color:#89d6f8; font-size:12px")
         self.status.setMinimumWidth(110)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        line.addWidget(self.status, 1)
+        self.status.setTextFormat(Qt.PlainText)
+        window._center_pane.toggle_row.layout().insertWidget(0, self.status, 8)
+        self.status.hide()
         self.pause_button = QPushButton("暂停捕获")
         self.pause_button.clicked.connect(self.pause_or_resume)
         self.lock_button = QPushButton("锁定蓝框")
@@ -54,12 +57,18 @@ class LivePanel:
         self.compare_button.released.connect(lambda:self.compare(False))
         for btn in (self.pause_button, self.draw_button, self.lock_button, self.home_button,
                     self.compare_button, self.monitor_button):
+            if btn is self.compare_button:
+                line.addStretch(1)
             btn.setCursor(Qt.PointingHandCursor)
             line.addWidget(btn)
         bar.setToolTip("拖动蓝框边缘移动，拖右下角调整大小。锁定后可直接操作框下的播放器。\n"
                        "空格暂停或继续。暂停时仍可找脸。切回视频模式即停止取景。")
         window._center_pane.layout().insertWidget(0, bar)
         bar.hide()
+        self.all_button = window._center_pane.buttons["AllFacesButton"]
+        self.all_button.toggled.connect(self.toggle_all)
+        self._prior_swap = False
+        self.auto = None
 
     @property
     def worker(self):
@@ -70,6 +79,80 @@ class LivePanel:
         self.notice_until = time.monotonic() + duration
         self.status.setText(text)
         self.status.setToolTip(text)
+
+    def _put_auto(self, source):
+        self.auto = source
+        vm = getattr(getattr(self.win, "_coordinator", None), "vm", None)
+        if vm is not None:
+            vm.yadi_auto = source
+        if self.worker:
+            self.worker.cancel_jobs()
+            self.worker.invalidate()
+        if source is not None and source.source is None:
+            self.win._center_pane.auto_hint.setText("点左侧素材脸或下方人脸特征。新人入镜也会自动处理。")
+            self.win._apply_assigned_highlight([])
+
+    def toggle_all(self, on):
+        w = self.win
+        cp = w._center_pane
+        if on and not self.active:
+            self.all_button.setChecked(False)
+            return
+        cp.auto_hint.setVisible(on)
+        cp.found_faces_gallery.setVisible(not on)
+        cp.buttons["FindFacesButton"].setVisible(not on)
+        cp.buttons["ClearFacesButton"].setText("退出并清空" if on else "清空目标")
+        cp.target_title.setText("全部人脸 · 共用素材" if on else "目标人脸")
+        idx = cp.found_faces_gallery.selected_index()
+        slot = w._found_faces[idx] if 0 <= idx < len(w._found_faces) else None
+        if on:
+            self._prior_swap = bool(w._control.get("SwapFacesButton"))
+            self._put_auto(AllFaces())
+            if not self._prior_swap:
+                w._on_toggle_swap_faces()
+            chosen = [it.data(Qt.UserRole) for it in w._faces_panel.list.selectedItems()
+                      if it.data(Qt.UserRole)]
+            if chosen:
+                self.sources(chosen)
+            elif w._active_merged_embedding is not None:
+                name, vector = w._active_merged_embedding
+                self.bind_all(vector, ["emb:" + name])
+            elif slot and slot.get("AssignedEmbedding") is not None:
+                self.bind_all(slot["AssignedEmbedding"], slot.get("SourceFaceAssignments", ()))
+            else:
+                self.tell("全部人脸已开启，请选素材脸")
+            w._tooltip_label.setText("全部人脸 · 点击素材脸即可应用到所有新入镜的人。关闭此模式可恢复手动配对。")
+            return
+        if self.auto is None:
+            return
+        if not self._prior_swap and w._control.get("SwapFacesButton"):
+            w._on_toggle_swap_faces()
+        self._put_auto(None)
+        tags = (slot or {}).get("SourceFaceAssignments", ())
+        w._selected_source_paths = [t for t in tags if not t.startswith("emb:")]
+        w._active_merged_embedding = None
+        w._faces_panel.set_selected_paths(w._selected_source_paths)
+        w._apply_assigned_highlight(tags)
+        self.tell("已恢复手动配对")
+        w._tooltip_label.setText("手动配对 · 查找人脸 → 选目标 → 点素材脸 → 开启换脸")
+
+    def bind_all(self, vector, tags):
+        if self.auto is None:
+            return
+        try:
+            source = AllFaces(vector, tags)
+        except ValueError as exc:
+            self._put_auto(AllFaces())
+            self.tell(str(exc))
+            return
+        self._put_auto(source)
+        w = self.win
+        w._apply_assigned_highlight(tags)
+        label = " + ".join(os.path.basename(s.removeprefix("emb:")) for s in tags)
+        if len(label) > 42:
+            label = label[:41] + "…"
+        w._center_pane.auto_hint.setText(f"当前素材  {label}    ·    画面中所有人使用同一素材，关闭「全部人脸」可恢复手动配对。")
+        self.tell("全部人脸 · 素材已就绪" if w._control.get("SwapFacesButton") else "素材已就绪，请打开「换脸」")
 
     def select(self, target):
         w = self.win
@@ -162,6 +245,10 @@ class LivePanel:
         w._control["PreviewModeTextSel"] = mode
         bus.control_changed.emit(dict(w._control))
         self.bar.setVisible(self.active)
+        self.all_button.setVisible(self.active)
+        self.status.setVisible(self.active)
+        cp.buttons["AudioButton"].setVisible(not self.active)
+        cp.buttons["PreloadModelsButton"].setVisible(not self.active)
         cp.timeline.setEnabled(not self.active)
         cp.timeline.parentWidget().setVisible(not self.active)
         for key in ("TLRecButton", "TLBegButton", "TLLeftButton", "TLRightButton",
@@ -189,7 +276,7 @@ class LivePanel:
                 w._center_pane.preview.set_frame(np.zeros((16,16,3),np.uint8),False)
             self.open()
             label = self.target.title[:30] if self.target else "区域捕获"
-            w._tooltip_label.setText(label+"   ·   查找人脸 → 选目标 → 点素材脸 → 开启换脸")
+            w._tooltip_label.setText(label+"   ·   点「全部人脸」后选素材，或「查找人脸」后逐人配对")
         else:
             self.exit()
             w._tooltip_label.setText("本地媒体  ·  在左侧选择图片或视频")
@@ -325,6 +412,8 @@ class LivePanel:
             width, height = worker.last_frame_size
             selected = sum(bool(f.get("SourceFaceAssignments")) for f in self.win._found_faces)
             mode = f"已指定 {selected} 人" if self.win._control.get("SwapFacesButton") else "原画"
+            if self.auto is not None and self.win._control.get("SwapFacesButton"):
+                mode = f"全部 · {self.auto.count} 人" if self.auto.source is not None else "待选素材脸"
             msg = f"{width}×{height}   {worker.measured_fps:.0f} FPS   {worker.latency_ms:.0f} ms   {mode}"
         if self.status.text() != msg:
             self.status.setText(msg)
@@ -337,6 +426,9 @@ class LivePanel:
         self.win._tooltip_label.setText(message)
 
     def find(self):
+        if self.auto is not None:
+            self.tell("全部人脸模式只需选择素材脸")
+            return
         if self.raw is None or not self.worker or self.worker.source_error:
             self.tell("请先恢复窗口并等待清晰画面" if self.target else "请先把蓝框移到清晰的人脸画面")
             return
@@ -361,13 +453,24 @@ class LivePanel:
             return
         idx = w._center_pane.found_faces_gallery.selected_index()
         paths = list(paths)
-        if not paths or not 0 <= idx < len(w._found_faces):
+        automatic = self.auto is not None
+        if automatic:
+            self._put_auto(AllFaces())
+            w._selected_source_paths = []
+            if not paths:
+                self.tell("请重新选择素材脸")
+                return
+        elif not paths or not 0 <= idx < len(w._found_faces):
             if paths:
-                self.tell("请先查找人脸并点击要替换的目标")
+                self.tell("点「全部人脸」自动处理，或先查找目标脸")
             return
         models, values = w._get_models(), dict(w._params_pane.values)
         missing = [p for p in paths if p not in w._source_face_embeddings]
-        target = w._found_faces[idx]
+        target = self.auto if automatic else w._found_faces[idx]
+        if not missing:
+            w._apply_sources(paths, None if automatic else idx)
+            self.worker.invalidate()
+            return
         self.tell("正在识别素材脸…", 45)
         def run():
             results = {}
@@ -392,18 +495,23 @@ class LivePanel:
             if not any(p in (results or {}) or p in w._source_face_embeddings for p in paths):
                 self.tell("素材脸识别失败，请用清晰的完整头像")
                 return
-            if not any(f is target for f in w._found_faces):
+            if automatic and target is not self.auto:
+                return
+            if not automatic and not any(f is target for f in w._found_faces):
                 return
             w._source_face_embeddings.update(results)
             if results:
                 w._update_session_mean_embedding()
+            if automatic:
+                w._apply_sources(paths)
+                return
             # Bind to the slot clicked at request time, even if the user
             # selects a second face before the first lookup finishes.
             w._apply_sources(paths, idx)
             self.worker.invalidate()
             self.tell(f"已为第 {idx + 1} 张脸指定素材" +
                       ("" if w._control.get("SwapFacesButton") else "，点「换脸」开始"))
-        self.worker.request(("source", idx), run, done)
+        self.worker.request(("source", "all" if automatic else idx), run, done)
 
 
 def analyze(models, values, rgb, max_num=20):

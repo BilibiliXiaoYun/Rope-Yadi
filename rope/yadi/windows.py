@@ -140,8 +140,10 @@ class WindowFeed:
                     if buf is None:
                         buf=_Buffer()
                     self.result=buf.render(self.target)
+                except MemoryError:
+                    self.result="系统内存不足，请缩小目标窗口"
                 except Exception as e:
-                    self.result=str(e)
+                    self.result=str(e) or type(e).__name__
                 self.ready.set()
         finally:
             if buf:

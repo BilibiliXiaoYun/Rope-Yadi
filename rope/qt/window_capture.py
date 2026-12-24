@@ -157,6 +157,10 @@ class WindowCapture:
         ctrl = getattr(self.vm, "control", None)
         if not isinstance(ctrl, dict) or not ctrl.get("SwapFacesButton"):
             return False
+        from rope.yadi.all_faces import live_source
+        auto = live_source(self.vm, ctrl)
+        if auto is not None:
+            return auto.source is not None
         return any(f.get("SourceFaceAssignments") and f.get("AssignedEmbedding") is not None
                    for f in (getattr(self.vm, "found_faces", None) or ()))
 
@@ -334,9 +338,14 @@ class WindowCapture:
                     try:
                         rgb = fallback.grab(bbox)
                     except Exception as exc:
-                        self.source_error = "取景失败，请把蓝框移回屏幕"
+                        if isinstance(exc, MemoryError):
+                            self.source_error = "系统内存不足，请缩小选区，稍后自动重试"
+                            delay = 1.
+                        else:
+                            self.source_error = "取景失败，请把蓝框移回屏幕"
+                            delay = .1
                         self._problem(self.source_error, exc)
-                        self._wake.wait(.1)
+                        self._wake.wait(delay)
                         continue
                 if rgb is not None:
                     self.last_frame_size = (rgb.shape[1], rgb.shape[0])
@@ -417,7 +426,7 @@ class WindowCapture:
             try:
                 result, error = func(), None
             except Exception as exc:
-                result, error = None, str(exc)
+                result, error = None, str(exc) or type(exc).__name__
                 self._problem("识别失败", exc)
             with self._lock:
                 if self._tickets.get(key) is ticket:

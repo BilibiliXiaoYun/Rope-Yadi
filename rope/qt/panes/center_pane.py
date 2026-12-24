@@ -152,6 +152,7 @@ class CenterPane(QFrame):
 
     def _build_toggle_row(self) -> QFrame:
         row = _tier(3); row.setFixedHeight(28)
+        self.toggle_row = row
         lay = QHBoxLayout(row); lay.setContentsMargins(4, 2, 4, 2); lay.setSpacing(6)
 
         # Preload Models sits at the far left of the toggle row (left of
@@ -260,7 +261,7 @@ class CenterPane(QFrame):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        title = QLabel("目标人脸")
+        self.target_title = title = QLabel("目标人脸")
         title.setStyleSheet("font-weight: bold;")
         header.addWidget(title)
         header.addStretch()
@@ -279,6 +280,12 @@ class CenterPane(QFrame):
 
         outer.addLayout(header)
         outer.addWidget(self.found_faces_gallery, stretch=1)
+        self.auto_hint = QLabel()
+        self.auto_hint.setObjectName("autoHint")
+        self.auto_hint.setTextFormat(Qt.PlainText)
+        self.auto_hint.setWordWrap(True)
+        outer.addWidget(self.auto_hint, stretch=1)
+        self.auto_hint.hide()
 
         return frame
 
@@ -314,6 +321,15 @@ class CenterPane(QFrame):
             PARAMETER_BY_NAME["SaveImageButton"], callback=lambda *_: self.save_image.emit()
         )
         outer.addWidget(self.buttons["SaveImageButton"])
+
+        auto_btn = QPushButton("全部人脸")
+        auto_btn.setObjectName("autoFaces")
+        auto_btn.setCheckable(True)
+        auto_btn.setCursor(Qt.PointingHandCursor)
+        auto_btn.setToolTip("仅实时捕获。选一次素材，所有入镜的人脸都自动使用它。关闭后恢复逐人配对。")
+        self.buttons["AllFacesButton"] = auto_btn
+        outer.addWidget(auto_btn)
+        auto_btn.hide()
 
         outer.addStretch()
 

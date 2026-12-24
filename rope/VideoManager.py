@@ -13,6 +13,7 @@ from math import floor, ceil
 import bisect
 
 from rope.qt.bus import bus
+from rope.yadi.all_faces import live_source
 from rope._nvtx import nvtx_range
 
 
@@ -181,6 +182,7 @@ class VideoManager():
         # swapping related
         # self.source_embedding = []          # array with indexed source embeddings
 
+        self.yadi_auto = None
         self.found_faces = []   # array that maps the found faces to source faces    
 
         self.parameters = []
@@ -1391,8 +1393,12 @@ class VideoManager():
         if applied_angle != 0.0:
             img = v2.functional.rotate(img, angle=applied_angle, interpolation=v2.InterpolationMode.BILINEAR, expand=True)
 
-        # Find all faces in frame and return a list of 5-pt kpss
-        kpss = self.models.run_detect(img, detect_mode, max_num=10, score=detect_score, input_size=detect_input_size)
+        live = control.get("PreviewModeTextSel") == "Capture"
+        auto = live_source(self, control)
+        epoch = getattr(self, "yadi_epoch", 0)
+        # Both detectors use max_num=0 for all detections after NMS.
+        kpss = self.models.run_detect(img, detect_mode, max_num=0 if auto is not None else 10,
+                                      score=detect_score, input_size=detect_input_size)
 
         # Auto-orientation feedback: track detection successes for re-probe and
         # update the fine-angle EMA from the first detected face's eye axis.
@@ -1414,62 +1420,55 @@ class VideoManager():
                         self.orient_fine_angle = 0.9 * self.orient_fine_angle + 0.1 * tilt
                 except (IndexError, TypeError, ValueError):
                     pass
-        # Get embeddings for all faces found in the fram
-        ret = []
-        live = control.get("PreviewModeTextSel") == "Capture"
-        slots = tuple(self.found_faces or ())
-        for face_kps in kpss:
-            try:
-                if live and (np.shape(face_kps) != (5, 2) or not np.isfinite(face_kps).all()):
-                    continue
-                face_emb, _ = self.models.run_recognize(img, face_kps)
-                ret.append([face_kps, face_emb])
-            except Exception as exc:
-                if not live or isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA" in str(exc):
-                    raise
-                self._warn_face_once("recognize", exc)
-        
-        if ret:
-            # For each detected face in the frame, find the best-matching
-            # entry in self.found_faces and (if it has a source assignment)
-            # swap it. Detected faces are independent of each other: a slot
-            # earlier in self.found_faces that doesn't match this frame
-            # must not block swaps for slots that do. Best-match (highest
-            # sim above threshold) ensures one detection → one swap even
-            # when several found_face embeddings clear the threshold.
+        # Match all landmarks before modifying the first face in the image.
+        if auto is not None:
+            pairs = auto.assign(kpss, epoch)
+        else:
+            pairs = []
+            slots = tuple(self.found_faces or ())
             threshold = float(parameters["ThresholdSlider"])
-            for fface in ret:
-                best_sim = -float('inf')
-                best_slot = None
-                for found_face in slots:
-                    if not live and not found_face.get("SourceFaceAssignments"):
-                        continue  # target-only slot, no source assigned yet
-                    emb = found_face.get("Embedding")
-                    if emb is None:
+            for points in kpss:
+                if live and (np.shape(points) != (5, 2) or not np.isfinite(points).all()):
+                    continue
+                try:
+                    target, _ = self.models.run_recognize(img, points)
+                except Exception as exc:
+                    if not live or isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA" in str(exc):
+                        raise
+                    self._warn_face_once("recognize", exc)
+                    continue
+                best_sim, best_slot = -float("inf"), None
+                for slot in slots:
+                    if not live and not slot.get("SourceFaceAssignments"):
+                        continue
+                    if slot.get("Embedding") is None:
                         continue
                     try:
-                        sim = self.findCosineDistance(fface[1], emb)
+                        sim = self.findCosineDistance(target, slot["Embedding"])
                     except Exception:
-                        # Malformed embedding on one slot shouldn't abort
-                        # the whole frame — skip and keep matching others.
                         continue
                     if sim >= threshold and sim > best_sim:
-                        best_sim = sim
-                        best_slot = found_face
+                        best_sim, best_slot = sim, slot
                 if best_slot is not None and best_slot.get("SourceFaceAssignments"):
-                    s_e = best_slot["AssignedEmbedding"]
-                    if s_e is None:
-                        continue
-                    try:
-                        with nvtx_range("swap_core"):
-                            img = self.swap_core(img, fface[0], s_e, parameters, control, slot=best_slot)
-                        # Mask view replaces the entire image with a diagnostic crop.
-                        if control.get("MaskViewButton"):
-                            break
-                    except Exception as exc:
-                        if not live or isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA" in str(exc):
-                            raise
-                        self._warn_face_once("swap", exc)
+                    pairs.append((points, best_slot))
+
+        if pairs:
+            for points, slot in pairs:
+                if live and (epoch != getattr(self, "yadi_epoch", 0)
+                             or auto is not live_source(self, self.control)):
+                    break  # discard stale work on pause, toggle or source change
+                source = slot.get("AssignedEmbedding")
+                if source is None:
+                    continue
+                try:
+                    with nvtx_range("swap_core"):
+                        img = self.swap_core(img, points, source, parameters, control, slot=slot)
+                    if control.get("MaskViewButton"):
+                        break  # diagnostic crop replaces the entire canvas
+                except Exception as exc:
+                    if not live or isinstance(exc, torch.cuda.OutOfMemoryError) or "CUDA" in str(exc):
+                        raise
+                    self._warn_face_once("swap", exc)
 
             img = img.permute(1,2,0)
             if not control['MaskViewButton'] and applied_angle != 0.0:

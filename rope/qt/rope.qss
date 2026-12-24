@@ -147,3 +147,7 @@ QProgressBar::chunk {background:#514b84;}
 QTabBar::tab {font:600 10pt "Microsoft YaHei UI";padding:8px 16px;}
 QListWidget {background:#171823;border:0;}
 QListWidget::item:selected {background:#3c3662;color:#f6f5ff;}
+QPushButton#autoFaces {padding:5px 14px; border:1px solid #595179; color:#ccc8ff; background:#26233e; border-radius:6px;}
+QPushButton#autoFaces:hover {border-color:#a39bff;}
+QPushButton#autoFaces:checked {color:#fff; background:#6350d5; border-color:#aa9fff; font-weight:600;}
+QLabel#autoHint {color:#d2ceff; background:#24233b; border:1px solid #49466d; border-radius:6px; padding:6px;}

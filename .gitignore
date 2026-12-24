@@ -86,3 +86,8 @@ desktop.ini
 *.mkv
 *.safetensors
 *.pt
+/.claude/
+/.env
+/.env.*
+/merged_embeddings*.json
+/public-build/

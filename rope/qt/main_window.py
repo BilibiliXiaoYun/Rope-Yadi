@@ -741,6 +741,9 @@ class MainWindow(QMainWindow):
             )
 
     def _on_clear_faces(self, *, refresh=True) -> None:
+        if getattr(self, "live", None) is not None:
+            self.live.all_button.setChecked(False)
+        self._active_merged_embedding = None
         self._faces_panel.set_selected_paths([])
         self._selected_source_paths = []
         if getattr(getattr(self,"live",None),"active",False) and self.live.worker:
@@ -820,6 +823,9 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Write `embedding` into the currently-selected Found Face slot
         and refresh. No-op (with a toast) if nothing is selected."""
+        if self.live.active and self.live.auto is not None:
+            self.live.bind_all(embedding, assignment_tag)
+            return
         gallery = self._center_pane.found_faces_gallery
         if index is None:
             index = gallery.selected_index()
@@ -875,8 +881,8 @@ class MainWindow(QMainWindow):
         self._active_merged_embedding = (active_label, np.asarray(merged, dtype=np.float32))
         # Drop source-face selection: this embedding (or merge thereof)
         # is now the exclusive source.
-        if self._selected_source_paths:
-            self._faces_panel.list.clearSelection()
+        if self._selected_source_paths or self.live.active:
+            self._faces_panel.set_selected_paths([])
             self._selected_source_paths = []
         self._apply_to_selected_slot(
             merged, [f"emb:{n}" for n in names], label=log_label,

@@ -1,0 +1,44 @@
+name: 报告故障 / Bug report
+description: 启动、检测、实时捕获或导出问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: 请勿上传真人素材、人脸特征、完整日志、账号或本机路径。安全问题请使用私密报告。
+  - type: input
+    id: version
+    attributes:
+      label: Rope Yadi 版本或提交号
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 使用模式
+      options:
+        - 启动与安装
+        - 区域捕获
+        - 窗口捕获
+        - 本地图片
+        - 视频播放或录制
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤、预期和实际结果
+      description: 如涉及全部人脸，请写明开关、预设及素材选择顺序。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 系统和硬件
+      description: Windows、显卡、显存、屏幕缩放比例、Python 版本和推理后端。
+  - type: textarea
+    id: error
+    attributes:
+      label: 已脱敏的报错摘要
+      render: text
